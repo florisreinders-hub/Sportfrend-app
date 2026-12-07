@@ -17,10 +17,10 @@ type Props = NativeStackScreenProps<RootStackParamList, "Availability">;
 /**
  * "Mijn beschikbaarheid" - self-declare per dag + dagdeel, available to
  * ALL users (unlike FilterScreen's "Slimme beschikbaarheids match"
- * zoekfilter, which stays Premium+Elite-only - see FilterScreen.tsx and
+ * zoekfilter, which stays Premium-only - see FilterScreen.tsx and
  * discover_profiles()'s plan clamp, both untouched here). Every user who
- * fills this in can be matched on it by a Premium/Elite searcher
- * regardless of their own plan.
+ * fills this in can be matched on it by a Premium searcher regardless of
+ * their own plan.
  */
 export default function AvailabilityScreen({ navigation }: Props) {
   const bottomNavHeight = useBottomNavHeight();

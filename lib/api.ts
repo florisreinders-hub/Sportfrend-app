@@ -181,9 +181,8 @@ export async function fetchDiscoverProfiles(
     p_max_age: filters.maxAge < DEFAULT_FILTERS.maxAge ? filters.maxAge : null,
     p_distance_km: filters.distanceKm,
     p_limit: 20,
-    // "Slimme beschikbaarheids match" - Premium+Elite (was Elite-only
-    // until 0040_basis_premium_plan_simplification.sql merged Elite's
-    // perks into Premium), ignored server-side for anyone else
+    // "Slimme beschikbaarheids match" - Premium-only, ignored
+    // server-side for anyone else
     // (0023_discover_profiles_availability_filter.sql), sent exactly as
     // picked here same as every other filter in this function.
     p_availability_days: filters.availabilityDays && filters.availabilityDays.length > 0 ? filters.availabilityDays : null,
@@ -192,8 +191,13 @@ export async function fetchDiscoverProfiles(
   return (data ?? []) as DiscoverProfile[];
 }
 
+// `plan` mirrors public.subscriptions.plan, which can technically still
+// hold the historical value 'elite' for a pre-existing row (the database
+// never forces a migration - see lib/purchases.ts) - that's never
+// purchasable anymore and treated client-side exactly like any other
+// non-"premium" value, so it's left out of this type on purpose.
 export type DiscoverDailyStatus = {
-  plan: "basis" | "premium" | "elite";
+  plan: "basis" | "premium";
   dailyLimit: number | null;
   usedToday: number | null;
   remaining: number | null;
@@ -201,10 +205,8 @@ export type DiscoverDailyStatus = {
 
 /**
  * The caller's daily Ontdekken recommendation quota (Pricing screen:
- * Basis 10/dag, Premium/Elite onbeperkt -
- * 0040_basis_premium_plan_simplification.sql, originally Basis 5/
- * Premium 15/Elite onbeperkt in 0019_discover_daily_limit.sql).
- * `dailyLimit`/`usedToday`/`remaining` are all null for Premium/Elite (unlimited).
+ * Basis 10/dag, Premium onbeperkt - 0040_basis_premium_plan_simplification.sql).
+ * `dailyLimit`/`usedToday`/`remaining` are all null for Premium (unlimited).
  * discover_profiles() enforces the actual limit server-side regardless of
  * whether this is ever called - this exists purely so HomeScreen can show
  * a clear "limit reached" message instead of a bare empty result, which
@@ -316,8 +318,9 @@ export async function fetchMessages(matchId: string): Promise<Message[]> {
   return data ?? [];
 }
 
+// Same note as DiscoverDailyStatus above re: a legacy 'elite' row.
 export type MessagesDailyStatus = {
-  plan: "basis" | "premium" | "elite";
+  plan: "basis" | "premium";
   dailyLimit: number | null;
   usedToday: number | null;
   remaining: number | null;
@@ -400,12 +403,10 @@ export async function uploadChatImage(matchId: string, senderId: string, localUr
 }
 
 // ───────────────────────────────────────────────────────────────────────
-// "Trainings & Buddy Planner" (Premium+Elite, since
-// 0040_basis_premium_plan_simplification.sql merged Elite's perks into
-// Premium - was Elite-only) - a training proposal shows up as a special
-// card inline in the chat, not as a plain message row (see
-// ChatDetailScreen.tsx merging messages + trainings into one sorted list).
-// Server-side enforcement (only an active Premium/Elite account may
+// "Trainings & Buddy Planner" (Premium-only) - a training proposal shows
+// up as a special card inline in the chat, not as a plain message row
+// (see ChatDetailScreen.tsx merging messages + trainings into one sorted
+// list). Server-side enforcement (only an active Premium account may
 // INSERT a row here) lives in the "Premium match participants can
 // propose trainings" RLS policy - see
 // supabase/migrations/0024_trainings_planner.sql +
@@ -535,7 +536,7 @@ export type TrainingWithMatch = Training & {
 /**
  * "Mijn trainingen" (Instellingen): every training this account has
  * accepted, across all matches - not plan-gated itself (a Basis account
- * can be the recipient of a training a Premium/Elite match proposed, and
+ * can be the recipient of a training a Premium match proposed, and
  * should still be able to see it here). RLS's "Match participants can
  * read trainings" policy already restricts this to rows the caller is a
  * participant of, so no extra user-id filter is needed client-side - same

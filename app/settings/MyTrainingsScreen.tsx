@@ -17,7 +17,7 @@ type Props = NativeStackScreenProps<RootStackParamList, "MyTrainings">;
  * "Mijn trainingen" (Instellingen): every training this account has
  * accepted, upcoming first (soonest first) then verlopen (most recent
  * first) - see fetchMyAcceptedTrainings() for why this isn't itself
- * plan-gated (a Basis account can be the recipient of a Premium/Elite
+ * plan-gated (a Basis account can be the recipient of a Premium
  * match's proposal and should still see it here once accepted).
  */
 export default function MyTrainingsScreen({ navigation }: Props) {

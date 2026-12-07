@@ -19,7 +19,7 @@ import { availabilityKey, DAYPART_OPTIONS, fetchDiscoverDailyStatus, WEEKDAY_OPT
 type Props = NativeStackScreenProps<RootStackParamList, "Filter">;
 
 // Basis-abonnees op de Pricing-tabel: Sport, Afstand (begrensd op 50km)
-// en Niveau. Premium/Elite krijgen daarnaast ook Leeftijd en Afstand tot
+// en Niveau. Premium krijgt daarnaast ook Leeftijd en Afstand tot
 // 150km, plus Beschikbaarheid ("Slimme beschikbaarheids match"). Niveau
 // was tot 0040_basis_premium_plan_simplification.sql ook Basis-locked,
 // net als Leeftijd nu nog is. Dit scherm grijst Leeftijd/Beschikbaarheid
@@ -97,7 +97,7 @@ export default function FilterScreen({ navigation }: Props) {
   );
   const [sportPickerVisible, setSportPickerVisible] = useState(false);
   const [levelPickerVisible, setLevelPickerVisible] = useState(false);
-  const [plan, setPlan] = useState<"basis" | "premium" | "elite" | null>(null);
+  const [plan, setPlan] = useState<"basis" | "premium" | null>(null);
 
   // useFocusEffect, not a plain mount-only useEffect: BottomNav reaches
   // this screen via navigation.navigate("Filter"), and React Navigation's
@@ -139,20 +139,20 @@ export default function FilterScreen({ navigation }: Props) {
   }, [plan]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Same reasoning as the distance clamp above, for a stale Beschikbaarheid
-  // selection from before a downgrade from Premium/Elite - the chips are
+  // selection from before a downgrade from Premium - the chips are
   // disabled once locked, so this just keeps their "locked" appearance
   // from looking like it's still showing a real selection underneath.
   useEffect(() => {
-    if (plan != null && plan !== "premium" && plan !== "elite" && (selectedDays.length > 0 || selectedDayparts.length > 0)) {
+    if (plan != null && plan !== "premium" && (selectedDays.length > 0 || selectedDayparts.length > 0)) {
       setAvailabilitySelection({ days: [], dayparts: [] });
     }
   }, [plan]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const isBasis = plan === "basis";
   // null/unknown plan fails open (unlocked) here too, same as isBasis above -
-  // discover_profiles() enforces the real Premium/Elite-only limit
-  // server-side regardless of what this screen shows.
-  const hasPremiumAccess = plan === "premium" || plan === "elite";
+  // discover_profiles() enforces the real Premium-only limit server-side
+  // regardless of what this screen shows.
+  const hasPremiumAccess = plan === "premium";
   const availabilityLocked = plan != null && !hasPremiumAccess;
   const maxDistanceKm = isBasis ? BASIS_MAX_DISTANCE_KM : DEFAULT_FILTERS.distanceKm;
 

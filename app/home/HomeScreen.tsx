@@ -118,7 +118,7 @@ export default function HomeScreen({ navigation, route }: Props) {
       // still try to load posts, matching how Filter/Ontdekken/chat already
       // treat an unknown plan - the RLS policies above enforce the real
       // limit regardless, this is purely which UI to show.
-      const hasAccess = status ? status.plan === "premium" || status.plan === "elite" : true;
+      const hasAccess = status ? status.plan === "premium" : true;
       if (hasAccess) {
         await loadConnectionPosts(connectionsData);
       } else {
@@ -172,7 +172,7 @@ export default function HomeScreen({ navigation, route }: Props) {
     }
   };
 
-  // dailyLimit is null for Premium/Elite (onbeperkt) - only Basis can ever
+  // dailyLimit is null for Premium (onbeperkt) - only Basis can ever
   // actually hit this.
   const dailyLimitReached =
     dailyStatus != null && dailyStatus.dailyLimit != null && (dailyStatus.remaining ?? 0) <= 0;
@@ -180,7 +180,7 @@ export default function HomeScreen({ navigation, route }: Props) {
   // reasoning as dailyLimitReached above and the other plan checks in this
   // app: the RLS policies on posts/post_likes are the real boundary, this
   // only controls which UI renders.
-  const hasPostsAccess = dailyStatus ? dailyStatus.plan === "premium" || dailyStatus.plan === "elite" : true;
+  const hasPostsAccess = dailyStatus ? dailyStatus.plan === "premium" : true;
 
   return (
     <ScreenContainer withBottomPadding={false}>

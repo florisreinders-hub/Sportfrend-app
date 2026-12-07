@@ -11,6 +11,7 @@ import { useAuth } from "@/lib/AuthContext";
 import { getDataErrorMessage } from "@/lib/api";
 import {
   fetchCustomerInfo,
+  fetchOfferingForPlan,
   getPlanFromCustomerInfo,
   isPurchasesConfigured,
   PlanId,
@@ -18,7 +19,6 @@ import {
   restorePurchases,
 } from "@/lib/purchases";
 import { openLegalUrl, PRIVACY_URL, TERMS_URL } from "@/constants/legal";
-import { PREMIUM_MONTHLY_PRICE_LABEL, PREMIUM_YEARLY_PRICE_LABEL } from "@/constants/pricing";
 
 type Plan = {
   id: "basis" | PlanId;
@@ -32,15 +32,13 @@ type Plan = {
 
 // Twee pakketten: Basis (gratis) en Premium (betaald) -
 // 0040_basis_premium_plan_simplification.sql trok het eerdere derde
-// pakket (Elite) in Premium: Premium heeft sindsdien ook de Trainings &
-// Buddy Planner en de Slimme beschikbaarheids match. Prijzen komen uit
-// constants/pricing.ts, nog voorlopig (zie dat bestand). Prices shown
-// here are the monthly price, store-review guideline requirement 3.1.2
-// wording ("€X,XX / mnd") - RevenueCatUI's paywall (onChoose below) shows
-// the real, localized price (and the yearly package) once presented;
-// this card is a comparison/marketing screen, not the actual checkout,
-// which is why the renewal-terms text and legal links below the plan
-// cards matter here too, not just in the paywall.
+// pakket (dat ooit "Elite" heette) in Premium: Premium heeft sindsdien
+// ook de Trainings & Buddy Planner en de Slimme beschikbaarheids match.
+// Premium's prijs staat *niet* hard in deze code - zie
+// usePremiumPriceStrings() onder: die haalt de echte, live prijs
+// (maandelijks + jaarlijks) op bij RevenueCat (fetchOfferingForPlan,
+// lib/purchases.ts), zodat een prijswijziging in de store/het RevenueCat-
+// dashboard hier automatisch meekomt, zonder een code-wijziging.
 const BASIS: Plan = {
   id: "basis",
   name: "Basis",
@@ -49,20 +47,47 @@ const BASIS: Plan = {
   features: ["Onbeperkt berichten met matches", "10 Dagelijkse aanbevelingen", "Sport, Afstand (tot 50 km) en Niveau filteren"],
 };
 
-const PREMIUM: Plan = {
-  id: "premium",
-  name: "Premium",
-  price: PREMIUM_MONTHLY_PRICE_LABEL,
-  period: "/ mnd",
-  secondaryPrice: `of ${PREMIUM_YEARLY_PRICE_LABEL} / jaar`,
-  features: [
-    "Onbeperkt dagelijkse aanbevelingen",
-    "Alle filters (ook Leeftijd, Afstand tot 150 km en Beschikbaarheid)",
-    "Prikbord",
-    "Slimme beschikbaarheids match",
-    "Trainings & Buddy Planner",
-  ],
-};
+const PREMIUM_FEATURES = [
+  "Onbeperkt dagelijkse aanbevelingen",
+  "Alle filters (ook Leeftijd, Afstand tot 150 km en Beschikbaarheid)",
+  "Prikbord",
+  "Slimme beschikbaarheids match",
+  "Trainings & Buddy Planner",
+];
+
+/**
+ * Fetches Premium's RevenueCat offering once (on screen focus, same
+ * reasoning as currentPlan below - a dashboard/App Store Connect price
+ * change should show up here without a fresh app build) and reads the
+ * monthly/yearly packages' store-localized price strings off it -
+ * `product.priceString` is RevenueCat's own formatted price including
+ * the currency sign (e.g. "€6,99"), not something this app formats
+ * itself. Both are null while loading, if purchases aren't configured
+ * for this build, or if the "premium" offering/its monthly or annual
+ * package isn't set up yet in the RevenueCat dashboard - RevenueCat
+ * itself isn't live yet (see lib/purchases.ts), so null is the expected,
+ * honest state right now, not a bug.
+ */
+function usePremiumPriceStrings() {
+  const [monthlyPriceString, setMonthlyPriceString] = useState<string | null>(null);
+  const [annualPriceString, setAnnualPriceString] = useState<string | null>(null);
+
+  useFocusEffect(
+    useCallback(() => {
+      let cancelled = false;
+      fetchOfferingForPlan("premium").then((offering) => {
+        if (cancelled) return;
+        setMonthlyPriceString(offering?.monthly?.product.priceString ?? null);
+        setAnnualPriceString(offering?.annual?.product.priceString ?? null);
+      });
+      return () => {
+        cancelled = true;
+      };
+    }, [])
+  );
+
+  return { monthlyPriceString, annualPriceString };
+}
 
 type Props = NativeStackScreenProps<RootStackParamList, "Pricing">;
 
@@ -74,6 +99,16 @@ export default function PricingScreen({ navigation }: Props) {
   // (Instellingen's Customer Center) reflects the change immediately,
   // rather than waiting for the next CustomerInfo update event.
   const [currentPlan, setCurrentPlan] = useState(getPlanFromCustomerInfo(contextCustomerInfo));
+  const { monthlyPriceString, annualPriceString } = usePremiumPriceStrings();
+
+  const premium: Plan = {
+    id: "premium",
+    name: "Premium",
+    price: monthlyPriceString ?? "Prijs volgt",
+    period: monthlyPriceString ? "/ mnd" : "",
+    secondaryPrice: annualPriceString ? `of ${annualPriceString} / jaar` : undefined,
+    features: PREMIUM_FEATURES,
+  };
 
   useFocusEffect(
     useCallback(() => {
@@ -169,7 +204,7 @@ export default function PricingScreen({ navigation }: Props) {
         <View style={styles.row}>
           <PlanCard plan={BASIS} onChoose={onChoose} purchasing={false} isCurrent={currentPlan === "basis"} />
           <PlanCard
-            plan={PREMIUM}
+            plan={premium}
             onChoose={onChoose}
             purchasing={purchasingPlan === "premium"}
             isCurrent={currentPlan === "premium"}

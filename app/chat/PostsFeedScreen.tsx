@@ -25,7 +25,7 @@ export default function PostsFeedScreen({ navigation }: Props) {
   // boundary regardless of this; this only picks which UI to render.
   const [hasPostsAccess, setHasPostsAccess] = useState(true);
 
-  // Same "prikbord is Premium/Elite-only" gate as HomeScreen's Connecties
+  // Same "prikbord is Premium-only" gate as HomeScreen's Connecties
   // tab (which shares this same public.posts table, so is subject to the
   // exact same RLS) - reuses fetchDiscoverDailyStatus() purely for its
   // `plan` field, same reasoning as there: no need for a second
@@ -37,7 +37,7 @@ export default function PostsFeedScreen({ navigation }: Props) {
         console.warn("[PostsFeedScreen] Kon abonnement niet ophalen (prikbord-toegang):", e);
         return null;
       });
-      const access = status ? status.plan === "premium" || status.plan === "elite" : true;
+      const access = status ? status.plan === "premium" : true;
       setHasPostsAccess(access);
       if (access) {
         setPosts(await fetchPosts());

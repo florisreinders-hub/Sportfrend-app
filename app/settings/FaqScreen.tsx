@@ -7,7 +7,6 @@ import { ScreenContainer } from "@/components/ScreenContainer";
 import { DetailHeader } from "@/components/DetailHeader";
 import { BottomNav } from "@/components/BottomNav";
 import { colors, fonts, fontSizes, radii, spacing } from "@/constants/theme";
-import { PREMIUM_MONTHLY_PRICE_LABEL, PREMIUM_YEARLY_PRICE_LABEL } from "@/constants/pricing";
 
 const faqs = [
   {
@@ -16,7 +15,9 @@ const faqs = [
   },
   {
     q: "Wat kost een Premium abonnement?",
-    a: `Basis is gratis. Premium kost ${PREMIUM_MONTHLY_PRICE_LABEL} per maand (of ${PREMIUM_YEARLY_PRICE_LABEL} per jaar). Je kunt op elk moment upgraden via Menu > Premium.`,
+    // Geen vast bedrag hier - de prijs komt uit de store via RevenueCat
+    // en kan per land/aanbieding verschillen, zie PricingScreen.tsx.
+    a: "Basis is gratis. De actuele prijs van Premium (maandelijks of jaarlijks) zie je op het Premium-scherm (Menu > Premium). Je kunt op elk moment upgraden.",
   },
   {
     q: "Wordt mijn exacte adres gedeeld?",
