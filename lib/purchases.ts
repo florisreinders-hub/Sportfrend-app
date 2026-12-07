@@ -1,7 +1,6 @@
 import { Platform } from "react-native";
 import Purchases, { CustomerInfo, LOG_LEVEL, PurchasesOffering } from "react-native-purchases";
 import RevenueCatUI, { PAYWALL_RESULT } from "react-native-purchases-ui";
-import { PREMIUM_MONTHLY_PRICE_CENTS } from "@/constants/pricing";
 
 /**
  * Real RevenueCat integration (replaces the earlier sandbox scaffold - see
@@ -10,15 +9,19 @@ import { PREMIUM_MONTHLY_PRICE_CENTS } from "@/constants/pricing";
  * are native modules - they don't run in Expo Go, only in a custom EAS
  * dev/production build (see README.md's "RevenueCat" section).
  *
- * One paid plan only ("premium", with a monthly and a yearly package) -
- * the earlier separate "elite" plan was merged into Premium
+ * One paid plan only ("premium", with a monthly and a yearly package).
+ * There used to be a separate, pricier "elite" plan; it never actually
+ * had a live RevenueCat entitlement/offering (nothing to migrate away
+ * from there), and was folded into Premium
  * (0040_basis_premium_plan_simplification.sql: has_elite_access() now
  * also grants an active premium subscription the Trainings & Buddy
  * Planner and the Slimme beschikbaarheids match). `public.subscriptions.plan`
- * still allows the historical value 'elite' for existing rows (nothing in
- * the database was forced to migrate), but nothing can purchase it
- * anymore - RevenueCat itself isn't live yet for this single-entitlement
- * model either: the identifiers below are a plan for a single "premium"
+ * still allows the historical value 'elite' for a pre-existing row (the
+ * database was never forced to migrate), but nothing in this app treats
+ * that value as equivalent to "premium" anymore - a legacy 'elite' row
+ * is just an unrecognized value, same as any other besides "basis"/"premium".
+ * RevenueCat itself isn't live yet for this single-entitlement model
+ * either: the identifiers below are a plan for a single "premium"
  * entitlement/offering with 2 durations, not yet wired to real App Store
  * Connect/Google Play product IDs.
  */
@@ -60,12 +63,6 @@ export const REVENUECAT_ENTITLEMENTS: Record<PlanId, string> = {
  */
 export const REVENUECAT_OFFERING_IDS: Record<PlanId, string> = {
   premium: "premium",
-};
-
-/** Flat prices shown in the app's own UI (PricingScreen) - RevenueCat/the store is still the source of truth for what's actually charged; this is display-only. See constants/pricing.ts to change the price. */
-export const PLAN_PRICE_CENTS: Record<"basis" | PlanId, number> = {
-  basis: 0,
-  premium: PREMIUM_MONTHLY_PRICE_CENTS,
 };
 
 const REVENUECAT_API_KEY = Platform.select({

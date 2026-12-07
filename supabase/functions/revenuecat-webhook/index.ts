@@ -58,16 +58,21 @@ function jsonResponse(body: Record<string, unknown>, status: number) {
   });
 }
 
-// Must stay in sync with lib/purchases.ts's PLAN_PRICE_CENTS/
-// constants/pricing.ts - duplicated rather than imported because this
-// function runs on Deno, a separate runtime/bundler from the Expo/Metro
-// app, and each Supabase Edge Function deploys as an isolated directory
-// (no shared module resolution across supabase/functions/* and the app's
-// own lib/ in practice). Only "premium" is purchasable now - the earlier
-// separate "elite" plan was merged into Premium
-// (0040_basis_premium_plan_simplification.sql); 'elite' can still exist
-// in public.subscriptions.plan for historical rows, but this webhook
-// never writes it anymore.
+// Only "premium" is purchasable now - the earlier separate "elite" plan
+// was merged into Premium (0040_basis_premium_plan_simplification.sql);
+// 'elite' can still exist in public.subscriptions.plan for historical
+// rows, but this webhook never writes it anymore.
+//
+// 699 is a representative price (matches the current €6,99/mnd), not
+// read from the actual RevenueCat purchase - the app's own UI
+// (PricingScreen) shows the real, live store price via
+// fetchOfferingForPlan() instead of this constant, see lib/purchases.ts.
+// This value only ends up in `subscriptions.price_cents`, which
+// lib/dataExport.ts later shows in the GDPR data export - deriving that
+// from RevenueCat's actual transaction amount would need verified
+// details of the webhook/subscriber payload this sandbox can't confirm
+// against a live RevenueCat account, so it's left as a known
+// approximation rather than guessed at.
 const PLAN_PRICE_CENTS: Record<"basis" | "premium", number> = {
   basis: 0,
   premium: 699,

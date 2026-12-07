@@ -65,15 +65,15 @@ export default function ChatDetailScreen({ route, navigation }: Props) {
   const [sending, setSending] = useState(false);
   const [uploadingImage, setUploadingImage] = useState(false);
   const [reportVisible, setReportVisible] = useState(false);
-  // "Trainings & Buddy Planner" (Premium+Elite, requirement: "Plan een
-  // training" is alleen zichtbaar/bruikbaar voor Premium/Elite-gebruikers).
+  // "Trainings & Buddy Planner" (Premium-only, requirement: "Plan een
+  // training" is alleen zichtbaar/bruikbaar voor Premium-gebruikers).
   // null until refreshPlan() resolves - deliberately NOT treated as
   // "locked" in the meantime (see onOpenTrainingForm below), same
   // fail-open reasoning as FilterScreen.tsx's plan-gated filters:
   // discover_profiles()-style server-side enforcement (here: the
   // "Premium match participants can propose trainings" RLS policy) is
   // the real gate regardless of whether this status call ever succeeds.
-  const [plan, setPlan] = useState<"basis" | "premium" | "elite" | null>(null);
+  const [plan, setPlan] = useState<"basis" | "premium" | null>(null);
   const [defaultSport, setDefaultSport] = useState<string | null>(null);
   const [trainingFormVisible, setTrainingFormVisible] = useState(false);
   const [editingTraining, setEditingTraining] = useState<Training | null>(null);
@@ -176,7 +176,7 @@ export default function ChatDetailScreen({ route, navigation }: Props) {
     // Basis account that slips past this still gets rejected by the
     // "Premium match participants can propose trainings" RLS policy on
     // submit, surfaced via the Alert in onSubmitTrainingForm below.
-    if (plan !== null && plan !== "premium" && plan !== "elite") {
+    if (plan !== null && plan !== "premium") {
       navigation.navigate("Pricing");
       return;
     }
@@ -390,14 +390,14 @@ export default function ChatDetailScreen({ route, navigation }: Props) {
             )}
           </Pressable>
           {/*
-            "Plan een training" - Premium+Elite (requirement 2). Locked for
-            Basis: a plain lock icon here, tapping it goes straight to
-            Pricing rather than opening a form that would just get
-            rejected server-side - see onOpenTrainingForm.
+            "Plan een training" - Premium-only. Locked for Basis: a plain
+            lock icon here, tapping it goes straight to Pricing rather
+            than opening a form that would just get rejected server-side
+            - see onOpenTrainingForm.
           */}
           <Pressable onPress={onOpenTrainingForm} hitSlop={8} style={styles.trainingButton}>
             <Ionicons
-              name={plan === "premium" || plan === "elite" ? "calendar-outline" : "lock-closed-outline"}
+              name={plan === "premium" ? "calendar-outline" : "lock-closed-outline"}
               size={22}
               color={colors.black}
             />
