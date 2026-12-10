@@ -188,8 +188,12 @@ export default function ModerationScreen({ navigation }: Props) {
               <View key={request.id} style={styles.card}>
                 <Text style={styles.cardTitle}>{request.user?.full_name ?? "Onbekend"}</Text>
                 <Text style={styles.cardMeta}>
-                  Aangevraagd {dateFmt(request.requested_at)} · aankoop {dateFmt(request.purchase_date)}
+                  Aangevraagd {dateFmt(request.requested_at)} · aankoop{" "}
+                  {request.purchase_date_unknown || !request.purchase_date ? "onbekend" : dateFmt(request.purchase_date)}
                 </Text>
+                {request.purchase_date_unknown ? (
+                  <Text style={styles.withdrawalWarning}>⚠ Aankoopdatum onbekend - handmatig controleren</Text>
+                ) : null}
                 <Text style={styles.cardBody}>
                   {request.product} · {request.store}
                 </Text>
@@ -284,6 +288,12 @@ const styles = StyleSheet.create({
     fontFamily: fonts.body,
     fontSize: fontSizes.sm,
     color: colors.black,
+    marginTop: spacing.xs,
+  },
+  withdrawalWarning: {
+    fontFamily: fonts.bodySemiBold,
+    fontSize: fontSizes.sm,
+    color: colors.danger,
     marginTop: spacing.xs,
   },
   statusPill: {

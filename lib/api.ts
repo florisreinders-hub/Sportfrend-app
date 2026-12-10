@@ -1356,7 +1356,10 @@ export type ModerationWithdrawalRequest = {
   user_id: string;
   product: string;
   store: string;
-  purchase_date: string;
+  /** null wanneer purchase_date_unknown true is - zie dat veld. */
+  purchase_date: string | null;
+  /** subscriptions.premium_started_at ontbrak op het moment van aanvragen - handmatig controleren. */
+  purchase_date_unknown: boolean;
   requested_at: string;
   status: "requested" | "processed";
   confirmation_sent_at: string | null;
@@ -1368,7 +1371,7 @@ export async function fetchOpenWithdrawalRequests(): Promise<ModerationWithdrawa
   const { data, error } = await supabase
     .from("withdrawal_requests")
     .select(
-      `id, user_id, product, store, purchase_date, requested_at, status, confirmation_sent_at,
+      `id, user_id, product, store, purchase_date, purchase_date_unknown, requested_at, status, confirmation_sent_at,
        user:profiles!withdrawal_requests_user_id_fkey(${PROFILE_COLUMNS})`
     )
     .eq("status", "requested")

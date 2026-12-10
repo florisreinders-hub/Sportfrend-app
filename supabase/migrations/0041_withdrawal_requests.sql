@@ -31,6 +31,14 @@
 --    0031_subscriptions_webhook_only.sql: de database, niet de client,
 --    bepaalt wanneer een herroeping "geregistreerd" is.
 --
+--    purchase_date is nullable + purchase_date_unknown: een ontbrekende
+--    subscriptions.premium_started_at (zie hierboven) mag het
+--    herroepingsrecht zelf niet in de weg staan - de Edge Function
+--    staat de herroeping dan gewoon toe (geen 14-dagen-check mogelijk
+--    zonder datum, dus niet afgewezen) en zet purchase_date op null +
+--    purchase_date_unknown op true, zodat dit duidelijk herkenbaar is
+--    in het moderatie-overzicht ("handmatig controleren").
+--
 -- Zet Premium met opzet NIET automatisch uit bij een herroeping - dat
 -- blijft handmatig totdat juridisch is bevestigd hoe dat moet (zie de
 -- taakomschrijving van deze migratie). status 'requested' -> 'processed'
@@ -58,10 +66,17 @@ create table if not exists public.withdrawal_requests (
   -- status/premium_started_at zelf, niet wat de client hier beweert.
   product text not null,
   store text not null,
-  purchase_date timestamptz not null,
+  -- null + purchase_date_unknown = true: subscriptions.premium_started_at
+  -- ontbrak op het moment van aanvragen (zie de uitleg hierboven) - de
+  -- herroeping is dan toch geregistreerd, maar moet handmatig
+  -- gecontroleerd worden (geen 14-dagen-check mogelijk zonder datum).
+  purchase_date timestamptz,
+  purchase_date_unknown boolean not null default false,
   requested_at timestamptz not null default now(),
   status text not null check (status in ('requested', 'processed')) default 'requested',
-  confirmation_sent_at timestamptz
+  confirmation_sent_at timestamptz,
+  constraint withdrawal_requests_purchase_date_unknown_consistent
+    check ((purchase_date is null) = purchase_date_unknown)
 );
 
 alter table public.withdrawal_requests enable row level security;
@@ -109,6 +124,29 @@ begin
 
   if to_regclass('public.withdrawal_requests') is null then
     raise exception 'public.withdrawal_requests bestaat niet.';
+  end if;
+
+  if not exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public' and table_name = 'withdrawal_requests'
+      and column_name = 'purchase_date' and is_nullable = 'YES'
+  ) then
+    raise exception 'withdrawal_requests.purchase_date moet nullable zijn (onbekende aankoopdatum mag het herroepingsrecht niet blokkeren).';
+  end if;
+
+  if not exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public' and table_name = 'withdrawal_requests' and column_name = 'purchase_date_unknown'
+  ) then
+    raise exception 'withdrawal_requests.purchase_date_unknown bestaat niet.';
+  end if;
+
+  if not exists (
+    select 1 from pg_constraint
+    where conname = 'withdrawal_requests_purchase_date_unknown_consistent'
+      and conrelid = 'public.withdrawal_requests'::regclass
+  ) then
+    raise exception 'De check-constraint die purchase_date en purchase_date_unknown consistent houdt, ontbreekt.';
   end if;
 
   if not exists (
@@ -160,6 +198,9 @@ begin
   end if;
   if has_column_privilege('authenticated', 'public.withdrawal_requests', 'purchase_date', 'update') then
     raise exception 'authenticated kan ook purchase_date wijzigen - de update-grant moet beperkt blijven tot de status-kolom.';
+  end if;
+  if has_column_privilege('authenticated', 'public.withdrawal_requests', 'purchase_date_unknown', 'update') then
+    raise exception 'authenticated kan ook purchase_date_unknown wijzigen - de update-grant moet beperkt blijven tot de status-kolom.';
   end if;
 
   if has_table_privilege('anon', 'public.withdrawal_requests', 'select')

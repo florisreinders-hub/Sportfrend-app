@@ -1651,10 +1651,13 @@ create table if not exists public.withdrawal_requests (
   user_id uuid not null references public.profiles (id) on delete cascade,
   product text not null,
   store text not null,
-  purchase_date timestamptz not null,
+  purchase_date timestamptz,
+  purchase_date_unknown boolean not null default false,
   requested_at timestamptz not null default now(),
   status text not null check (status in ('requested', 'processed')) default 'requested',
-  confirmation_sent_at timestamptz
+  confirmation_sent_at timestamptz,
+  constraint withdrawal_requests_purchase_date_unknown_consistent
+    check ((purchase_date is null) = purchase_date_unknown)
 );
 
 alter table public.withdrawal_requests enable row level security;

@@ -26,16 +26,23 @@ type Step = "explain" | "confirm" | "done";
  * bedenktijd, art. 6:230o BW / Richtlijn 2011/83/EU) voor een actief
  * Premium-abonnement. Alleen bereikbaar vanuit SettingsScreen.tsx's
  * Abonnement-sectie, en alleen getoond daar bij `plan === "premium"` -
- * deze screen zelf herverifieert dat niettemin ook (fail-closed: zonder
- * een bevestigd actief Premium-abonnement + een bekende aankoopdatum
- * binnen de 14 dagen wordt de knop simpelweg niet aangeboden). De
- * ÉCHTE grens is de withdraw-subscription Edge Function, die dezelfde
- * voorwaarden server-side herverifieert voordat er iets geregistreerd
- * wordt - dit scherm is puur UX.
+ * deze screen zelf herverifieert dat niettemin ook. Fail-closed op
+ * "geen actief Premium" en "bedenktijd verstreken" (de knop wordt dan
+ * niet aangeboden), maar bewust FAIL-OPEN op een onbekende aankoopdatum
+ * (`subscription.premium_started_at` ontbreekt): een gat in onze eigen
+ * data mag het wettelijke herroepingsrecht niet blokkeren, dus de knop
+ * blijft dan gewoon bruikbaar en de Edge Function registreert het
+ * verzoek met `purchase_date_unknown = true` voor handmatige controle.
+ * De ÉCHTE grens is sowieso de withdraw-subscription Edge Function, die
+ * dezelfde voorwaarden server-side herverifieert voordat er iets
+ * geregistreerd wordt - dit scherm is puur UX.
  *
  * ALLE tekst hieronder (uitleg, samenvatting, bevestiging) is
  * CONCEPT-TEKST - standaard Nederlandse consumentenrecht-taal, nog niet
- * juridisch gecontroleerd. Niet als definitief beschouwen.
+ * juridisch gecontroleerd. Niet als definitief beschouwen. Belooft met
+ * opzet NERGENS dat Premium automatisch stopt (dat gebeurt niet - zie
+ * de Edge Function's eigen module-doc) en wijst actief op de
+ * mogelijkheid om zelf via Apple/Google op te zeggen.
  */
 export default function WithdrawSubscriptionScreen({ navigation }: Props) {
   const { session, customerInfo } = useAuth();
@@ -81,7 +88,9 @@ export default function WithdrawSubscriptionScreen({ navigation }: Props) {
   // Date.now()-check met milliseconde-precisie, dit is puur de tekst).
   const daysRemaining = deadline ? Math.ceil((deadline.getTime() - Date.now()) / MS_PER_DAY) : null;
   const withinWindow = daysRemaining !== null && daysRemaining > 0;
-  const canWithdraw = isActivePremium && purchaseDate !== null && withinWindow;
+  // Onbekende aankoopdatum blokkeert de knop NIET (fail-open, zie de
+  // module-doc) - alleen een gekende, verstreken termijn blokkeert.
+  const canWithdraw = isActivePremium && (purchaseDate === null || withinWindow);
 
   const onConfirm = async () => {
     setSubmitting(true);
@@ -130,11 +139,15 @@ export default function WithdrawSubscriptionScreen({ navigation }: Props) {
           <Text style={styles.summaryLabel}>Overeenkomst</Text>
           <Text style={styles.summaryValue}>Sportfrend Premium-abonnement</Text>
           <Text style={styles.summaryLabel}>Aankoopdatum</Text>
-          <Text style={styles.summaryValue}>{purchaseDate ? dateFmt(purchaseDate.toISOString()) : "-"}</Text>
+          <Text style={styles.summaryValue}>
+            {purchaseDate ? dateFmt(purchaseDate.toISOString()) : "Onbekend (wordt handmatig gecontroleerd)"}
+          </Text>
         </View>
         <Text style={styles.body}>
-          Door te bevestigen herroep je deze overeenkomst. Je ontvangt een schriftelijke bevestiging per e-mail; dit
-          kan daarna niet ongedaan gemaakt worden.
+          Door te bevestigen herroep je deze overeenkomst. Wij verwerken je herroeping; je abonnement stopt niet
+          automatisch. Je kunt Premium ook zelf opzeggen via Apple of Google - de terugbetaling loopt in dat geval
+          via de winkel. Je ontvangt een schriftelijke bevestiging per e-mail; dit kan daarna niet ongedaan gemaakt
+          worden.
         </Text>
         {submitError ? <Text style={styles.error}>{submitError}</Text> : null}
         <Button label="Bevestig herroeping" onPress={onConfirm} loading={submitting} style={styles.cta} />
@@ -146,10 +159,17 @@ export default function WithdrawSubscriptionScreen({ navigation }: Props) {
         <Text style={styles.title}>Wat betekent herroepen?</Text>
         <Text style={styles.body}>Als je deze overeenkomst herroept:</Text>
         <View style={styles.bulletList}>
-          <Text style={styles.bullet}>• Je Sportfrend Premium-abonnement stopt.</Text>
           <Text style={styles.bullet}>
-            • Een terugbetaling loopt via de winkel waar je het abonnement hebt afgesloten (Apple App Store of
-            Google Play) - niet via Sportfrend zelf.
+            • Wij verwerken je herroeping - je Sportfrend Premium-abonnement stopt niet automatisch door deze
+            melding alleen.
+          </Text>
+          <Text style={styles.bullet}>
+            • Je kunt Premium ook zelf opzeggen via de instellingen van Apple of Google Play; de terugbetaling
+            loopt in dat geval via de winkel, niet via Sportfrend.
+          </Text>
+          <Text style={styles.bullet}>
+            • Een eventuele terugbetaling vanuit ons verzoek loopt eveneens via de winkel waar je het abonnement
+            hebt afgesloten (Apple App Store of Google Play) - niet via Sportfrend zelf.
           </Text>
           <Text style={styles.bullet}>
             • Heb je in de bedenktijd al gebruikgemaakt van Premium-functies, dan kan daarvoor een evenredig bedrag
@@ -160,14 +180,10 @@ export default function WithdrawSubscriptionScreen({ navigation }: Props) {
         <Button label="Doorgaan" onPress={() => setStep("confirm")} style={styles.cta} />
       </>
     );
-  } else if (!purchaseDate) {
-    content = (
-      <Text style={styles.body}>
-        We kunnen de aankoopdatum van je abonnement niet vaststellen. Neem contact op met de klantenservice als je
-        toch gebruik wilt maken van je herroepingsrecht.
-      </Text>
-    );
-  } else if (!withinWindow) {
+  } else if (purchaseDate && !withinWindow) {
+    // Alleen een GEKENDE, verstreken termijn blokkeert de knop - zie
+    // canWithdraw/de module-doc voor waarom een onbekende aankoopdatum
+    // (purchaseDate === null) hier juist niet terechtkomt.
     content = (
       <>
         <Text style={styles.body}>
@@ -181,13 +197,22 @@ export default function WithdrawSubscriptionScreen({ navigation }: Props) {
   } else {
     content = (
       <>
-        <Text style={styles.body}>
-          Je Sportfrend Premium-abonnement is afgesloten op {dateFmt(purchaseDate.toISOString())}.
-        </Text>
-        <Text style={styles.body}>
-          Je hebt nog {daysRemaining} {daysRemaining === 1 ? "dag" : "dagen"} bedenktijd om deze overeenkomst te
-          herroepen.
-        </Text>
+        {purchaseDate ? (
+          <>
+            <Text style={styles.body}>
+              Je Sportfrend Premium-abonnement is afgesloten op {dateFmt(purchaseDate.toISOString())}.
+            </Text>
+            <Text style={styles.body}>
+              Je hebt nog {daysRemaining} {daysRemaining === 1 ? "dag" : "dagen"} bedenktijd om deze overeenkomst te
+              herroepen.
+            </Text>
+          </>
+        ) : (
+          <Text style={styles.body}>
+            We kunnen de aankoopdatum van je abonnement nog niet automatisch vaststellen. Je kunt toch gebruikmaken
+            van je herroepingsrecht - we controleren dit verzoek dan handmatig.
+          </Text>
+        )}
         <Button
           label="Herroep hier de overeenkomst"
           onPress={() => setStep("explain")}

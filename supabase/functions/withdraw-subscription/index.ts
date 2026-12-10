@@ -6,12 +6,16 @@
 // explanation + summary steps client-side.
 //
 // Everything that actually GATES whether a withdrawal may be registered
-// (active Premium? still within 14 days? already requested?) is
-// re-verified here, server-side, against public.subscriptions/
-// withdrawal_requests - never trusted from the request body. The client
-// only supplies descriptive metadata (product/store, as RevenueCat's own
-// CustomerInfo reported it to the device) purely for the moderator's
-// reference; see 0041_withdrawal_requests.sql's comment on `product`.
+// (active Premium? still within 14 days, when the purchase date is
+// known? already requested?) is re-verified here, server-side, against
+// public.subscriptions/withdrawal_requests - never trusted from the
+// request body. A missing subscriptions.premium_started_at does NOT
+// block the withdrawal (see the comment further down) - this app's own
+// data gap must never be the reason a consumer-law right gets refused.
+// The client only supplies descriptive metadata (product/store, as
+// RevenueCat's own CustomerInfo reported it to the device) purely for
+// the moderator's reference; see 0041_withdrawal_requests.sql's comment
+// on `product`.
 //
 // IMPORTANT: this function deliberately does NOT touch
 // public.subscriptions.plan/status - a registered withdrawal does not
@@ -72,27 +76,33 @@ const DATE_FORMATTER = new Intl.DateTimeFormat("nl-NL", {
 // CONCEPT-TEKST, nog niet juridisch gecontroleerd - zie de module-doc
 // hierboven. Alleen algemene taal over een mogelijk evenredig bedrag,
 // geen berekend bedrag (bewuste keuze, zie de taakomschrijving van
-// 0041_withdrawal_requests.sql).
+// 0041_withdrawal_requests.sql). Belooft met opzet NERGENS dat Premium
+// automatisch stopt - dat gebeurt niet (zie de module-doc) - en wijst de
+// gebruiker daarom ook actief op de mogelijkheid om zelf via Apple/Google
+// op te zeggen, in plaats van alleen te wachten op Sportfrend.
 function buildUserEmailHtml(params: {
   requestedAtFormatted: string;
-  purchaseDateFormatted: string;
+  purchaseDateFormatted: string | null;
   product: string;
 }): string {
   const { requestedAtFormatted, purchaseDateFormatted, product } = params;
+  const purchaseDateLine = purchaseDateFormatted
+    ? `aangegaan op ${escapeHtml(purchaseDateFormatted)}`
+    : "waarvan de precieze aankoopdatum bij ons nog niet automatisch bekend is - we controleren dit handmatig";
   return `
     <p>Beste gebruiker,</p>
     <p>Dit is de bevestiging van je herroeping van je Sportfrend Premium-abonnement, geregistreerd op
     <strong>${escapeHtml(requestedAtFormatted)}</strong>.</p>
     <p><strong>Betreffende overeenkomst:</strong> Sportfrend Premium-abonnement (${escapeHtml(product)}),
-    aangegaan op ${escapeHtml(purchaseDateFormatted)}.</p>
+    ${purchaseDateLine}.</p>
     <p>Hiermee maak je gebruik van je wettelijke recht om een overeenkomst op afstand binnen 14 dagen, zonder
     opgave van redenen, te herroepen (art. 6:230o Burgerlijk Wetboek, Richtlijn 2011/83/EU).</p>
     <p><strong>Wat gebeurt er nu:</strong></p>
     <ul>
-      <li>Je Premium-abonnement wordt niet automatisch stopgezet - we behandelen je verzoek persoonlijk en
-      nemen zo nodig contact met je op via dit e-mailadres.</li>
-      <li>Een eventuele terugbetaling loopt via de winkel waar je het abonnement hebt afgesloten, niet via
-      Sportfrend zelf:
+      <li>Wij verwerken je herroeping - je Premium-abonnement stopt niet automatisch door deze melding
+      alleen. We behandelen je verzoek persoonlijk en nemen zo nodig contact met je op via dit e-mailadres.</li>
+      <li>Je kunt Premium ook zelf opzeggen via de instellingen van Apple of Google Play; de terugbetaling
+      loopt in dat geval via de winkel, niet via Sportfrend:
         <ul>
           <li><strong>Apple App Store:</strong> vraag een terugbetaling aan via
           <a href="https://reportaproblem.apple.com">reportaproblem.apple.com</a>.</li>
@@ -115,16 +125,19 @@ function buildInternalEmailHtml(params: {
   userId: string;
   product: string;
   store: string;
-  purchaseDateFormatted: string;
+  purchaseDateFormatted: string | null;
   requestedAtFormatted: string;
 }): string {
   const { userEmail, userName, userId, product, store, purchaseDateFormatted, requestedAtFormatted } = params;
+  const purchaseDateLine = purchaseDateFormatted
+    ? escapeHtml(purchaseDateFormatted)
+    : "<strong>ONBEKEND - handmatig controleren</strong> (subscriptions.premium_started_at ontbrak op het moment van aanvragen)";
   return `
     <p><strong>Nieuw herroepingsverzoek</strong></p>
     <p><strong>Gebruiker:</strong> ${escapeHtml(userName)} (${escapeHtml(userEmail)})</p>
     <p><strong>Gebruikers-ID:</strong> ${escapeHtml(userId)}</p>
     <p><strong>Product/store:</strong> ${escapeHtml(product)} / ${escapeHtml(store)}</p>
-    <p><strong>Aankoopdatum:</strong> ${escapeHtml(purchaseDateFormatted)}</p>
+    <p><strong>Aankoopdatum:</strong> ${purchaseDateLine}</p>
     <p><strong>Aangevraagd op:</strong> ${escapeHtml(requestedAtFormatted)}</p>
     <p>Premium is NIET automatisch stopgezet - zie het moderatie-overzicht's "Herroepingsverzoeken"-sectie
     voor afhandeling.</p>
@@ -212,36 +225,39 @@ Deno.serve(async (req) => {
     if (!subscription || subscription.plan !== "premium" || subscription.status !== "active") {
       return jsonResponse({ error: "Je hebt geen actief Premium-abonnement om te herroepen." }, 403);
     }
-    if (!subscription.premium_started_at) {
-      // Shouldn't happen for any genuinely active premium subscription
-      // once this has shipped (the webhook always sets it) - only
-      // reachable for a pre-existing/manually-set row from before this
-      // column existed. See WithdrawSubscriptionScreen.tsx's matching
-      // "aankoopdatum onbekend" fallback.
-      return jsonResponse(
-        { error: "We kunnen de aankoopdatum van je abonnement niet vaststellen. Neem contact op met klantenservice." },
-        409
-      );
-    }
 
-    const purchaseDate = new Date(subscription.premium_started_at);
-    const deadline = new Date(purchaseDate.getTime() + WITHDRAWAL_WINDOW_DAYS * 24 * 60 * 60 * 1000);
-    if (Date.now() > deadline.getTime()) {
-      return jsonResponse({ error: "De wettelijke bedenktijd van 14 dagen is verstreken." }, 409);
+    // premium_started_at ontbrekend (shouldn't happen for any genuinely
+    // new premium subscription once this has shipped - the webhook
+    // always sets it - but is reachable for a pre-existing/manually-set
+    // row from before this column existed) mag het herroepingsrecht zelf
+    // niet in de weg staan: zonder datum is er geen 14-dagen-check
+    // mogelijk, dus de herroeping wordt gewoon toegelaten in plaats van
+    // afgewezen - purchaseDate blijft null, en de rij wordt gemarkeerd
+    // als purchase_date_unknown zodat dit expliciet herkenbaar is voor
+    // handmatige controle (moderatie-overzicht + e-mails hieronder).
+    const purchaseDate = subscription.premium_started_at ? new Date(subscription.premium_started_at) : null;
+    if (purchaseDate) {
+      const deadline = new Date(purchaseDate.getTime() + WITHDRAWAL_WINDOW_DAYS * 24 * 60 * 60 * 1000);
+      if (Date.now() > deadline.getTime()) {
+        return jsonResponse({ error: "De wettelijke bedenktijd van 14 dagen is verstreken." }, 409);
+      }
     }
 
     // Idempotency: a second tap (double-tap, retry after a network blip)
-    // for the SAME continuous premium period must not insert a duplicate
-    // row or send duplicate e-mails. Scoped to purchase_date rather than
-    // just user_id so a withdrawal request from a *previous* premium
-    // period (if ever re-subscribed after fully withdrawing) doesn't
-    // block a genuinely new one.
-    const { data: existingRequest, error: existingRequestError } = await admin
-      .from("withdrawal_requests")
-      .select("id, requested_at")
-      .eq("user_id", user.id)
-      .eq("purchase_date", subscription.premium_started_at)
-      .maybeSingle();
+    // must not insert a duplicate row or send duplicate e-mails.
+    // - Known purchase date: scoped to that exact date (not just
+    //   user_id), so a withdrawal request from a *previous* premium
+    //   period (if ever re-subscribed after fully withdrawing) doesn't
+    //   block a genuinely new one.
+    // - Unknown purchase date: no period to scope to, so this only
+    //   blocks while an earlier unknown-date request is still
+    //   'requested' - once the moderator processes it (after manually
+    //   figuring out what happened), a later genuinely new request can
+    //   go through again.
+    const existingRequestQuery = admin.from("withdrawal_requests").select("id, requested_at").eq("user_id", user.id);
+    const { data: existingRequest, error: existingRequestError } = purchaseDate
+      ? await existingRequestQuery.eq("purchase_date", subscription.premium_started_at).maybeSingle()
+      : await existingRequestQuery.is("purchase_date", null).eq("status", "requested").maybeSingle();
     if (existingRequestError) {
       console.error("withdraw-subscription: kon bestaand verzoek niet controleren:", existingRequestError);
       return jsonResponse({ error: "Kon niet controleren of er al een verzoek is." }, 500);
@@ -267,6 +283,7 @@ Deno.serve(async (req) => {
         product,
         store,
         purchase_date: subscription.premium_started_at,
+        purchase_date_unknown: purchaseDate === null,
       })
       .select("id, requested_at")
       .single();
@@ -289,7 +306,7 @@ Deno.serve(async (req) => {
       const fromAddress = Deno.env.get("RESEND_FROM_EMAIL") ?? "Sportfrend <onboarding@resend.dev>";
       const { data: profile } = await supabaseClient.from("profiles").select("full_name").eq("id", user.id).maybeSingle();
       const userName = profile?.full_name ?? "Onbekende gebruiker";
-      const purchaseDateFormatted = DATE_FORMATTER.format(purchaseDate);
+      const purchaseDateFormatted = purchaseDate ? DATE_FORMATTER.format(purchaseDate) : null;
       const requestedAtFormatted = DATE_FORMATTER.format(new Date(inserted.requested_at));
 
       confirmationSent = await sendResendEmail({
@@ -303,13 +320,17 @@ Deno.serve(async (req) => {
       // Best-effort, doesn't affect the response - the user-facing
       // confirmation above is the legally required one; this internal
       // copy is only so the moderator doesn't have to rely on opening
-      // the app to notice a new request.
+      // the app to notice a new request. Subject line flags an unknown
+      // purchase date up front - see buildInternalEmailHtml()'s body for
+      // the "aankoopdatum onbekend, handmatig controleren" detail.
       await sendResendEmail({
         resendApiKey,
         fromAddress,
         to: SUPPORT_INBOX,
         replyTo: user.email,
-        subject: "[Herroeping] Nieuw verzoek - Sportfrend Premium",
+        subject: purchaseDateFormatted
+          ? "[Herroeping] Nieuw verzoek - Sportfrend Premium"
+          : "[Herroeping] Nieuw verzoek - Sportfrend Premium (aankoopdatum onbekend, handmatig controleren)",
         html: buildInternalEmailHtml({
           userEmail: user.email,
           userName,
