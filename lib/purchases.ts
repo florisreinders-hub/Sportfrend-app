@@ -178,6 +178,22 @@ export function getEntitlementExpiration(customerInfo: CustomerInfo | null, plan
 }
 
 /**
+ * The active premium entitlement's product identifier + store, straight
+ * off RevenueCat's own CustomerInfo (PurchasesEntitlementInfo.productIdentifier/
+ * .store) - used purely as descriptive metadata on a herroeping-verzoek
+ * (requestSubscriptionWithdrawal(), lib/api.ts), never to decide access:
+ * the withdraw-subscription Edge Function re-verifies eligibility itself
+ * against public.subscriptions, not against anything this reports. null
+ * if there's no active premium entitlement (or purchases aren't
+ * configured for this build) - callers fall back to a generic label.
+ */
+export function getActivePremiumProductInfo(customerInfo: CustomerInfo | null): { product: string; store: string } | null {
+  const entitlement = customerInfo?.entitlements.active[REVENUECAT_ENTITLEMENTS.premium];
+  if (!entitlement) return null;
+  return { product: entitlement.productIdentifier, store: entitlement.store };
+}
+
+/**
  * Subscribes to CustomerInfo changes (a purchase completing, a renewal, an
  * expiration, a refund, ...) - the modern alternative to polling
  * getCustomerInfo() on a timer. Returns the listener so it can be removed

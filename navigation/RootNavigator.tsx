@@ -32,6 +32,7 @@ import HelpdeskScreen from "@/app/settings/HelpdeskScreen";
 import FaqScreen from "@/app/settings/FaqScreen";
 import SupportScreen from "@/app/settings/SupportScreen";
 import ChangeEmailScreen from "@/app/settings/ChangeEmailScreen";
+import WithdrawSubscriptionScreen from "@/app/settings/WithdrawSubscriptionScreen";
 import DataExportScreen from "@/app/settings/DataExportScreen";
 import MyTrainingsScreen from "@/app/settings/MyTrainingsScreen";
 import ModerationScreen from "@/app/settings/ModerationScreen";
@@ -116,6 +117,7 @@ export function RootNavigator() {
           <Stack.Screen name="Faq" component={FaqScreen} />
           <Stack.Screen name="Support" component={SupportScreen} />
           <Stack.Screen name="ChangeEmail" component={ChangeEmailScreen} />
+          <Stack.Screen name="WithdrawSubscription" component={WithdrawSubscriptionScreen} />
           <Stack.Screen name="DataExport" component={DataExportScreen} />
           <Stack.Screen name="MyTrainings" component={MyTrainingsScreen} />
           <Stack.Screen name="Moderation" component={ModerationScreen} />

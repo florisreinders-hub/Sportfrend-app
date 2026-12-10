@@ -193,6 +193,21 @@ export default function SettingsScreen({ navigation }: Props) {
               <Text style={styles.rowLabel}>Abonnement beheren</Text>
               <Ionicons name="chevron-forward" size={18} color={colors.textSecondary} />
             </Pressable>
+            {/*
+              Online herroepingsrecht (14 dagen bedenktijd) - alleen
+              zichtbaar bij een actief Premium-abonnement, net als
+              "Abonnement beheren" hierboven zelf al plan-afhankelijk is.
+              Puur UX: WithdrawSubscriptionScreen.tsx en de
+              withdraw-subscription Edge Function herverifiëren dit allebei
+              zelf server-side.
+            */}
+            {plan === "premium" ? (
+              <Pressable style={styles.row} onPress={() => navigation.navigate("WithdrawSubscription")}>
+                <Ionicons name="arrow-undo-outline" size={20} color={colors.black} />
+                <Text style={styles.rowLabel}>Herroep hier de overeenkomst</Text>
+                <Ionicons name="chevron-forward" size={18} color={colors.textSecondary} />
+              </Pressable>
+            ) : null}
             <Pressable style={styles.row} onPress={() => navigation.navigate("DataExport")}>
               <Ionicons name="download-outline" size={20} color={colors.black} />
               <Text style={styles.rowLabel}>Mijn gegevens opvragen</Text>

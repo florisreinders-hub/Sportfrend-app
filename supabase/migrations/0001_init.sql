@@ -158,6 +158,10 @@ create table if not exists public.subscriptions (
   status text not null check (status in ('pending', 'active', 'canceled', 'past_due')) default 'active',
   price_cents integer not null default 0,
   current_period_end timestamptz,
+  -- When the current premium period started (not filled for 'basis') -
+  -- used to calculate the 14-day online herroepingsrecht window, see
+  -- 0041_withdrawal_requests.sql + supabase/functions/revenuecat-webhook.
+  premium_started_at timestamptz,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   unique (user_id)
@@ -1634,6 +1638,50 @@ create policy "Moderator can view flagged content"
   on public.flagged_content for select
   to authenticated
   using (public.is_moderator());
+
+-- ─────────────────────────────────────────────────────────────────────────
+-- withdrawal_requests: online herroepingsrecht (14 dagen bedenktijd) voor
+-- Premium-abonnementen - zie 0041_withdrawal_requests.sql voor de
+-- volledige uitleg. Staat hier ná is_moderator() (hierboven), niet bij
+-- subscriptions zelf - de moderator-policy heeft die functie nodig.
+-- Alleen mirrored hier voor nieuwe installaties.
+-- ─────────────────────────────────────────────────────────────────────────
+create table if not exists public.withdrawal_requests (
+  id uuid primary key default uuid_generate_v4(),
+  user_id uuid not null references public.profiles (id) on delete cascade,
+  product text not null,
+  store text not null,
+  purchase_date timestamptz not null,
+  requested_at timestamptz not null default now(),
+  status text not null check (status in ('requested', 'processed')) default 'requested',
+  confirmation_sent_at timestamptz
+);
+
+alter table public.withdrawal_requests enable row level security;
+
+revoke all on public.withdrawal_requests from anon, authenticated;
+grant select on public.withdrawal_requests to authenticated;
+grant update (status) on public.withdrawal_requests to authenticated;
+grant all on public.withdrawal_requests to service_role;
+
+drop policy if exists "Users can view their own withdrawal requests" on public.withdrawal_requests;
+create policy "Users can view their own withdrawal requests"
+  on public.withdrawal_requests for select
+  to authenticated
+  using (user_id = auth.uid());
+
+drop policy if exists "Moderator can view all withdrawal requests" on public.withdrawal_requests;
+create policy "Moderator can view all withdrawal requests"
+  on public.withdrawal_requests for select
+  to authenticated
+  using (public.is_moderator());
+
+drop policy if exists "Moderator can update withdrawal requests" on public.withdrawal_requests;
+create policy "Moderator can update withdrawal requests"
+  on public.withdrawal_requests for update
+  to authenticated
+  using (public.is_moderator())
+  with check (public.is_moderator());
 
 -- ─────────────────────────────────────────────────────────────────────────
 -- Meldingencentrum: zie 0032_notifications.sql voor de volledige uitleg -

@@ -843,10 +843,55 @@ export async function toggleLike(postId: string, userId: string, liked: boolean)
  * seconds' lag until the webhook lands is fine (e.g. "Mijn gegevens
  * opvragen" - lib/dataExport.ts).
  */
-export async function fetchSubscription(userId: string) {
+export type Subscription = {
+  id: string;
+  user_id: string;
+  plan: "basis" | "premium" | "elite";
+  status: "pending" | "active" | "canceled" | "past_due";
+  price_cents: number;
+  current_period_end: string | null;
+  /**
+   * When the current, continuous premium period began - null for
+   * 'basis', and also null for any premium row that predates this
+   * column (there are none in practice, see 0041_withdrawal_requests.sql).
+   * The online herroepingsrecht window (WithdrawSubscriptionScreen.tsx)
+   * counts 14 days from this.
+   */
+  premium_started_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export async function fetchSubscription(userId: string): Promise<Subscription | null> {
   const { data, error } = await supabase.from("subscriptions").select("*").eq("user_id", userId).maybeSingle();
   if (error) throw error;
   return data;
+}
+
+/**
+ * "Herroep hier de overeenkomst" (online herroepingsrecht, 14 dagen
+ * bedenktijd) - calls the withdraw-subscription Edge Function, which
+ * re-verifies eligibility itself (active Premium? still within 14 days?
+ * already requested?) against the database; this call never decides
+ * that client-side, it only triggers the server check and, on success,
+ * the legally required confirmation e-mail. `product`/`store` are
+ * descriptive only (whatever RevenueCat's own CustomerInfo reports for
+ * the active entitlement, see lib/purchases.ts's getActivePremiumProductInfo())
+ * - purely for the moderator's reference, never used server-side to
+ * decide eligibility.
+ */
+export type WithdrawSubscriptionResult = { requestId: string; confirmationSent: boolean; alreadyRequested: boolean };
+
+export async function requestSubscriptionWithdrawal(product: string, store: string): Promise<WithdrawSubscriptionResult> {
+  const { data, error } = await supabase.functions.invoke("withdraw-subscription", {
+    body: { product, store },
+  });
+  if (error) throw error;
+  return {
+    requestId: data?.requestId ?? "",
+    confirmationSent: data?.confirmationSent ?? false,
+    alreadyRequested: data?.alreadyRequested ?? false,
+  };
 }
 
 export const WEEKDAY_OPTIONS: { key: string; label: string }[] = [
@@ -1304,4 +1349,48 @@ export async function fetchRecentFlaggedContent(limit = 50): Promise<ModerationF
     .limit(limit);
   if (error) throw error;
   return (data ?? []) as unknown as ModerationFlaggedContent[];
+}
+
+export type ModerationWithdrawalRequest = {
+  id: string;
+  user_id: string;
+  product: string;
+  store: string;
+  purchase_date: string;
+  requested_at: string;
+  status: "requested" | "processed";
+  confirmation_sent_at: string | null;
+  user: Profile | null;
+};
+
+/** Alleen 'requested' - een al 'processed' verzoek hoeft niet meer in het overzicht te staan. */
+export async function fetchOpenWithdrawalRequests(): Promise<ModerationWithdrawalRequest[]> {
+  const { data, error } = await supabase
+    .from("withdrawal_requests")
+    .select(
+      `id, user_id, product, store, purchase_date, requested_at, status, confirmation_sent_at,
+       user:profiles!withdrawal_requests_user_id_fkey(${PROFILE_COLUMNS})`
+    )
+    .eq("status", "requested")
+    .order("requested_at", { ascending: false });
+  if (error) throw error;
+  return (data ?? []) as unknown as ModerationWithdrawalRequest[];
+}
+
+/**
+ * .select().single() (not a bare update): the only reliable way to
+ * detect that the moderator-only RLS policy actually rejected this (0
+ * rows matched/updated) - same reasoning as resolveReport() above.
+ * Deliberately does NOT touch subscriptions.plan/status - see
+ * 0041_withdrawal_requests.sql's comment on why that stays a manual
+ * decision.
+ */
+export async function resolveWithdrawalRequest(requestId: string): Promise<void> {
+  const { error } = await supabase
+    .from("withdrawal_requests")
+    .update({ status: "processed" })
+    .eq("id", requestId)
+    .select("id")
+    .single();
+  if (error) throw error;
 }

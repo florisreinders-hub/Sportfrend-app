@@ -168,6 +168,37 @@ Deno.serve(async (req) => {
 
     const admin = createClient(Deno.env.get("SUPABASE_URL") ?? "", Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "");
 
+    // premium_started_at: when the *current, continuous* premium period
+    // began - 0041_withdrawal_requests.sql's online herroepingsrecht
+    // (14-day cooling-off) counts from this. Deliberately this webhook's
+    // own clock at the moment it first observes the transition, not any
+    // RevenueCat-reported purchase timestamp - re-fetching the subscriber
+    // above only gave us entitlement expiry, and introducing a second,
+    // unverified timestamp field from RevenueCat's response just for this
+    // would be guessing at a legally material date. In practice a
+    // webhook fires near-instantly on purchase, so the gap is negligible.
+    //
+    // Preserved across a renewal (still premium, already had a start
+    // date) - the cooling-off period is tied to concluding the contract,
+    // not to each recurring charge. Cleared back to null the moment the
+    // account drops out of premium, so a later resubscription starts a
+    // fresh 14-day window rather than reusing a stale one.
+    const { data: existingRow } = await admin
+      .from("subscriptions")
+      .select("plan, premium_started_at")
+      .eq("user_id", appUserId)
+      .maybeSingle();
+
+    let premiumStartedAt: string | null;
+    if (plan === "premium") {
+      premiumStartedAt =
+        existingRow?.plan === "premium" && existingRow.premium_started_at
+          ? existingRow.premium_started_at
+          : new Date().toISOString();
+    } else {
+      premiumStartedAt = null;
+    }
+
     // A subscriptions row already exists for every user (handle_new_user()
     // inserts one, plan 'basis', at sign-up) - this is always an update in
     // practice, upsert only as a defensive fallback.
@@ -178,6 +209,7 @@ Deno.serve(async (req) => {
         status: "active",
         price_cents: PLAN_PRICE_CENTS[plan],
         current_period_end: currentPeriodEnd,
+        premium_started_at: premiumStartedAt,
       },
       { onConflict: "user_id" }
     );
