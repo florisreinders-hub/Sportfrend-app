@@ -13,11 +13,14 @@ import { MODERATOR_EMAIL } from "@/constants/moderator";
 import { deleteAccount } from "@/lib/auth";
 import {
   fetchOpenReports,
+  fetchOpenWithdrawalRequests,
   fetchRecentFlaggedContent,
   getDataErrorMessage,
   ModerationFlaggedContent,
   ModerationReport,
+  ModerationWithdrawalRequest,
   resolveReport,
+  resolveWithdrawalRequest,
 } from "@/lib/api";
 
 type Props = NativeStackScreenProps<RootStackParamList, "Moderation">;
@@ -41,6 +44,7 @@ export default function ModerationScreen({ navigation }: Props) {
   const [loading, setLoading] = useState(true);
   const [reports, setReports] = useState<ModerationReport[]>([]);
   const [flagged, setFlagged] = useState<ModerationFlaggedContent[]>([]);
+  const [withdrawals, setWithdrawals] = useState<ModerationWithdrawalRequest[]>([]);
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const load = useCallback(() => {
@@ -49,10 +53,11 @@ export default function ModerationScreen({ navigation }: Props) {
       return;
     }
     setLoading(true);
-    Promise.all([fetchOpenReports(), fetchRecentFlaggedContent()])
-      .then(([r, f]) => {
+    Promise.all([fetchOpenReports(), fetchRecentFlaggedContent(), fetchOpenWithdrawalRequests()])
+      .then(([r, f, w]) => {
         setReports(r);
         setFlagged(f);
+        setWithdrawals(w);
       })
       .catch((e) => {
         console.warn("[ModerationScreen] Kon overzicht niet laden:", e);
@@ -72,6 +77,21 @@ export default function ModerationScreen({ navigation }: Props) {
     try {
       await resolveReport(report.id);
       setReports((prev) => prev.filter((r) => r.id !== report.id));
+    } catch (e) {
+      Alert.alert("Afhandelen mislukt", getDataErrorMessage(e));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  // Zet alleen de status op 'processed' - verandert NIETS aan het
+  // abonnement zelf (geen auto-cancel), zie 0041_withdrawal_requests.sql's
+  // uitleg: dat blijft bewust een handmatige beslissing.
+  const onResolveWithdrawal = async (request: ModerationWithdrawalRequest) => {
+    setBusyId(request.id);
+    try {
+      await resolveWithdrawalRequest(request.id);
+      setWithdrawals((prev) => prev.filter((w) => w.id !== request.id));
     } catch (e) {
       Alert.alert("Afhandelen mislukt", getDataErrorMessage(e));
     } finally {
@@ -160,6 +180,43 @@ export default function ModerationScreen({ navigation }: Props) {
             ))
           )}
 
+          <Text style={styles.sectionTitle}>Herroepingsverzoeken ({withdrawals.length})</Text>
+          {withdrawals.length === 0 ? (
+            <Text style={styles.sectionEmpty}>Geen openstaande herroepingsverzoeken.</Text>
+          ) : (
+            withdrawals.map((request) => (
+              <View key={request.id} style={styles.card}>
+                <Text style={styles.cardTitle}>{request.user?.full_name ?? "Onbekend"}</Text>
+                <Text style={styles.cardMeta}>
+                  Aangevraagd {dateFmt(request.requested_at)} · aankoop{" "}
+                  {request.purchase_date_unknown || !request.purchase_date ? "onbekend" : dateFmt(request.purchase_date)}
+                </Text>
+                {request.purchase_date_unknown ? (
+                  <Text style={styles.withdrawalWarning}>⚠ Aankoopdatum onbekend - handmatig controleren</Text>
+                ) : null}
+                <Text style={styles.cardBody}>
+                  {request.product} · {request.store}
+                </Text>
+                <Text style={styles.cardBody}>
+                  Bevestigingsmail: {request.confirmation_sent_at ? dateFmt(request.confirmation_sent_at) : "niet verstuurd"}
+                </Text>
+                <View style={styles.statusPill}>
+                  <Text style={styles.statusPillText}>{request.status}</Text>
+                </View>
+                <View style={styles.actions}>
+                  <Button
+                    label="Afgehandeld"
+                    variant="outline"
+                    onPress={() => onResolveWithdrawal(request)}
+                    loading={busyId === request.id}
+                    disabled={busyId !== null && busyId !== request.id}
+                    style={styles.actionButton}
+                  />
+                </View>
+              </View>
+            ))
+          )}
+
           <Text style={styles.sectionTitle}>Recent gemarkeerde content ({flagged.length})</Text>
           {flagged.length === 0 ? (
             <Text style={styles.sectionEmpty}>Nog geen gemarkeerde content.</Text>
@@ -231,6 +288,12 @@ const styles = StyleSheet.create({
     fontFamily: fonts.body,
     fontSize: fontSizes.sm,
     color: colors.black,
+    marginTop: spacing.xs,
+  },
+  withdrawalWarning: {
+    fontFamily: fonts.bodySemiBold,
+    fontSize: fontSizes.sm,
+    color: colors.danger,
     marginTop: spacing.xs,
   },
   statusPill: {
