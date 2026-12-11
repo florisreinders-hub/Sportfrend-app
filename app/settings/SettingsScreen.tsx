@@ -200,8 +200,19 @@ export default function SettingsScreen({ navigation }: Props) {
               Puur UX: WithdrawSubscriptionScreen.tsx en de
               withdraw-subscription Edge Function herverifiëren dit allebei
               zelf server-side.
+
+              __DEV__ erbij: ALLEEN om de flow handmatig te kunnen
+              doorlopen met een testaccount tijdens ontwikkeling, zonder
+              een echte RevenueCat-aankoop te hoeven doen - `plan` komt
+              hier uit RevenueCat's CustomerInfo (lib/purchases.ts), en
+              die is in een dev-build vrijwel nooit "premium". Raakt
+              niets aan de echte logica: in een productiebuild is
+              `__DEV__` altijd `false`, dus dan gedraagt deze rij zich
+              exact zoals zonder deze toevoeging. De échte grens blijft
+              hoe dan ook de Edge Function (zie boven) - dit stuurt
+              alleen of de rij hier zichtbaar is.
             */}
-            {plan === "premium" ? (
+            {plan === "premium" || __DEV__ ? (
               <Pressable style={styles.row} onPress={() => navigation.navigate("WithdrawSubscription")}>
                 <Ionicons name="arrow-undo-outline" size={20} color={colors.black} />
                 <Text style={styles.rowLabel}>Herroep hier de overeenkomst</Text>
