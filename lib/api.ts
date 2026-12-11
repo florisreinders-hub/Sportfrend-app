@@ -894,6 +894,21 @@ export async function requestSubscriptionWithdrawal(product: string, store: stri
   };
 }
 
+/**
+ * Legt vast dat `userId` de toestemmingstekst voor directe start van
+ * Premium (zie PricingScreen.tsx en constants/premiumConsentTexts.ts)
+ * heeft aangevinkt, vlak vóór het RevenueCat-betaalscherm opent -
+ * `textVersion` (PURCHASE_CONSENT_TEXT_VERSION) zodat achteraf
+ * aantoonbaar blijft welke exacte tekst de gebruiker op dat moment zag.
+ * Een losstaand bewijsstuk (zie 0042_purchase_consents.sql), geen
+ * toegangscontrole - of iemand daadwerkelijk Premium heeft, blijft
+ * RevenueCat/subscriptions.
+ */
+export async function recordPurchaseConsent(userId: string, plan: "premium", textVersion: string): Promise<void> {
+  const { error } = await supabase.from("purchase_consents").insert({ user_id: userId, plan, text_version: textVersion });
+  if (error) throw error;
+}
+
 export const WEEKDAY_OPTIONS: { key: string; label: string }[] = [
   { key: "ma", label: "Ma" },
   { key: "di", label: "Di" },
