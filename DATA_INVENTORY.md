@@ -4,7 +4,7 @@ Dit document geeft een volledig overzicht van welke persoonsgegevens Sportfrend 
 
 **Dit is een technische inventaris, geen juridisch document.** Voor een AVG/GDPR-verwerkersregister, verwerkersovereenkomsten met Supabase/Resend/Expo/RevenueCat/Sentry, en een officiële bewaartermijnenbeleid is juridisch advies nodig - dit document is bedoeld als de feitelijke basis daarvoor.
 
-Laatst bijgewerkt: migratie `0041_withdrawal_requests.sql` toegevoegd - online herroepingsrecht voor Premium-abonnementen (nieuwe tabel `withdrawal_requests`, nieuwe kolom `subscriptions.premium_started_at`, nieuwe Resend-mail via `withdraw-subscription`), zie §2 (`subscriptions`, `withdrawal_requests`) en §4. Bewaartermijn van `withdrawal_requests` nog niet vastgesteld - zie die paragraaf. Daarvoor: `trainings` en `notifications` toegevoegd aan "Mijn gegevens opvragen" (`lib/dataExport.ts`/`lib/api.ts`, geen migratie - alleen nieuwe RLS-gescoopte lees-fetchers) - zie §2 (`trainings`, `notifications`). Daarvoor: bij migratie `0036_availability_dayparts.sql` (`profiles.availability_days` opnieuw geclassificeerd als persoonsgegeven, zie §2 `profiles` - was voorheen ten onrechte als "app-instelling" ingedeeld samen met `is_onboarded`/`profile_visible`/`push_notifications_enabled`).
+Laatst bijgewerkt: migratie `0042_purchase_consents.sql` toegevoegd - bewijsstuk dat een gebruiker de toestemmingstekst voor directe start van Premium zag en aanvinkte vóór het RevenueCat-betaalscherm (nieuwe tabel `purchase_consents`), zie §2 (`purchase_consents`). Bewaartermijn nog niet vastgesteld, zelfde situatie als `withdrawal_requests`. Daarvoor: migratie `0041_withdrawal_requests.sql` toegevoegd - online herroepingsrecht voor Premium-abonnementen (nieuwe tabel `withdrawal_requests`, nieuwe kolom `subscriptions.premium_started_at`, nieuwe Resend-mail via `withdraw-subscription`), zie §2 (`subscriptions`, `withdrawal_requests`) en §4. Bewaartermijn van `withdrawal_requests` nog niet vastgesteld - zie die paragraaf. Daarvoor: `trainings` en `notifications` toegevoegd aan "Mijn gegevens opvragen" (`lib/dataExport.ts`/`lib/api.ts`, geen migratie - alleen nieuwe RLS-gescoopte lees-fetchers) - zie §2 (`trainings`, `notifications`). Daarvoor: bij migratie `0036_availability_dayparts.sql` (`profiles.availability_days` opnieuw geclassificeerd als persoonsgegeven, zie §2 `profiles` - was voorheen ten onrechte als "app-instelling" ingedeeld samen met `is_onboarded`/`profile_visible`/`push_notifications_enabled`).
 
 Gebruikers kunnen zelf een overzicht van (vrijwel) alle onderstaande gegevens opvragen via **Instellingen → "Mijn gegevens opvragen"** - zie README.md §"Mijn gegevens opvragen (recht op inzage/dataportabiliteit)" en `lib/dataExport.ts`.
 
@@ -185,6 +185,23 @@ Sinds migratie `0027_content_filter.sql`: automatische controle wanneer `bio` (`
 | `type`, `reference_id`, `is_read`, `created_at` | Nee (verwijst terug naar de bron-rij - een match, bericht of rapportage; geen los stuk vrije tekst) | - | idem |
 
 Sinds migratie `0032_notifications.sql`: het in-app meldingencentrum, gekoppeld aan het belletje-icoon in `TopBar` (dat voorheen ten onrechte naar het prikbord navigeerde). Rijen worden uitsluitend server-side aangemaakt door drie `security definer`-triggerfuncties (`authenticated` heeft geen INSERT-recht op deze tabel): bij een nieuwe match (`notify_on_new_match()`, voor beide betrokkenen), bij een nieuw bericht (`notify_on_new_message()`, alleen voor de ontvanger, niet de afzender) en wanneer een rapportage naar `status = 'resolved'` overgaat (`notify_on_report_resolved()`, alleen voor de melder, niet de gerapporteerde - en niet opnieuw bij een latere no-op update). RLS staat een gebruiker toe uitsluitend zijn eigen rijen te lezen en te markeren als gelezen (`is_read`) - geen INSERT-policy, dus een gebruiker kan zelf nooit een melding aanmaken of aan een ander toekennen. Zie README.md §"Meldingencentrum" voor de volledige architectuur. Opgenomen in "Mijn gegevens opvragen" (`lib/dataExport.ts`, `fetchOwnNotifications()`).
+
+### `purchase_consents`
+
+Sinds migratie `0042_purchase_consents.sql` - bewijsstuk dat een gebruiker, vlak vóór het RevenueCat-betaalscherm voor Premium opent (`PricingScreen.tsx`'s toestemmingsstap), de toestemmingstekst voor directe dienstverlening heeft gezien en aangevinkt (zie `constants/premiumConsentTexts.ts`). Eén rij per bevestigde toestemming.
+
+| Kolom | Persoonsgegeven | Gevoelig | Bewaartermijn |
+|---|---|---|---|
+| `user_id` | Ja | Ja (consumentenrecht/bewijsstuk bij een aankoop) | **Bewaartermijn nog te bepalen** - zie onderstaande toelichting |
+| `plan` | Nee (op dit moment altijd `'premium'` - het enige aankoopbare plan) | - | idem |
+| `consented_at` | Metadata (wanneer het vinkje werd bevestigd) | - | idem |
+| `text_version` | Nee (welke versie van de toestemmingstekst de gebruiker zag, zie `constants/premiumConsentTexts.ts`'s `PURCHASE_CONSENT_TEXT_VERSION`) | - | idem |
+
+**Bewaartermijn nog te bepalen** - net als `withdrawal_requests` hierboven is dit een mogelijk wettelijk relevant bewijsstuk (welke tekst zag de gebruiker, en wanneer, vóórdat de dienst direct begon), dus de exacte termijn is nog niet juridisch vastgesteld. Tot die tijd blijft een rij gewoon bestaan tot het bijbehorende account wordt verwijderd (`on delete cascade` via `profiles.id`).
+
+RLS: de gebruiker kan alleen zijn/haar eigen rijen lezen, en alleen voor zichzelf een rij toevoegen (`user_id = auth.uid()`) - anders dan `withdrawal_requests` schrijft hier de ingelogde client rechtstreeks, niet een Edge Function, omdat er op dit moment (vóór de aankoop) geen server-side gebeurtenis is om op te haken. Geen UPDATE/DELETE-grant voor `authenticated`: een eenmaal vastgelegde toestemming is een onveranderlijk bewijsstuk.
+
+**Nog niet opgenomen in "Mijn gegevens opvragen"** (`lib/dataExport.ts`) - zelfde bewuste keuze als bij `withdrawal_requests`, zolang de bewaartermijn nog niet vaststaat.
 
 ---
 

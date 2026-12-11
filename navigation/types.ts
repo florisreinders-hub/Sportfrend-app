@@ -24,6 +24,7 @@ export type RootStackParamList = {
   Support: undefined;
   ChangeEmail: undefined;
   WithdrawSubscription: undefined;
+  WithdrawalModelForm: undefined;
   DataExport: undefined;
   MyTrainings: undefined;
   Moderation: undefined;
