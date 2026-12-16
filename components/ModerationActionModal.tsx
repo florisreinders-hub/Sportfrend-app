@@ -8,6 +8,10 @@ import { Input } from "@/components/Input";
 import { SelectModal } from "@/components/SelectModal";
 import {
   MODERATION_ACTIE_OPTIONS,
+  MODERATION_DURATION_HINT,
+  MODERATION_DURATION_LABEL,
+  MODERATION_DURATION_MAX_LENGTH,
+  MODERATION_DURATION_PLACEHOLDER,
   MODERATION_EXCEPTION_CHECKBOX_LABEL,
   MODERATION_EXCEPTION_EXPLANATION,
   MODERATION_FACTS_HINT,
@@ -52,6 +56,7 @@ export function ModerationActionModal({ visible, onClose, targetUserId, targetNa
   const [toelichtingFeiten, setToelichtingFeiten] = useState("");
   const [grondslagType, setGrondslagType] = useState<GrondslagType>("voorwaarden");
   const [artikelNummer, setArtikelNummer] = useState("");
+  const [duurOmschrijving, setDuurOmschrijving] = useState("");
   const [uitzondering, setUitzondering] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -64,17 +69,23 @@ export function ModerationActionModal({ visible, onClose, targetUserId, targetNa
     setToelichtingFeiten("");
     setGrondslagType("voorwaarden");
     setArtikelNummer("");
+    setDuurOmschrijving("");
     setUitzondering(false);
     setError(null);
     setDone(null);
   }, [visible]);
 
   const actieLabel = MODERATION_ACTIE_OPTIONS.find((o) => o.value === actie)?.label ?? "Kies een actie";
+  // Duur en reikwijdte is verplicht bij een beperking/schorsing (DSA
+  // art. 17), en wordt voor de andere acties niet eens getoond - zie de
+  // render hieronder.
+  const durationRequired = actie === "beperking" || actie === "schorsing";
   const canSubmit =
     actie !== null &&
     redenCategorie.trim().length > 0 &&
     toelichtingFeiten.trim().length > 0 &&
-    (grondslagType === "wet" || artikelNummer.trim().length > 0);
+    (grondslagType === "wet" || artikelNummer.trim().length > 0) &&
+    (!durationRequired || duurOmschrijving.trim().length > 0);
 
   const handleClose = () => {
     onClose();
@@ -94,6 +105,7 @@ export function ModerationActionModal({ visible, onClose, targetUserId, targetNa
         toelichtingFeiten: toelichtingFeiten.trim(),
         grondslag,
         uitzonderingGeenMotivering: uitzondering,
+        duurOmschrijving: durationRequired ? duurOmschrijving.trim() : null,
       });
       onRecorded(action);
 
@@ -195,6 +207,19 @@ export function ModerationActionModal({ visible, onClose, targetUserId, targetNa
                     keyboardType="number-pad"
                   />
                 ) : null}
+
+                {durationRequired ? (
+                  <Input
+                    label={MODERATION_DURATION_LABEL}
+                    placeholder={MODERATION_DURATION_PLACEHOLDER}
+                    value={duurOmschrijving}
+                    onChangeText={setDuurOmschrijving}
+                    maxLength={MODERATION_DURATION_MAX_LENGTH}
+                    multiline
+                    numberOfLines={2}
+                  />
+                ) : null}
+                {durationRequired ? <Text style={styles.hint}>{MODERATION_DURATION_HINT}</Text> : null}
 
                 <Pressable style={styles.exceptionRow} onPress={() => setUitzondering((v) => !v)} hitSlop={8}>
                   <Ionicons

@@ -2254,6 +2254,93 @@ patroon als `withdraw-subscription/index.ts` - een live Resend-/
 Supabase-deploy-test kon niet (geen netwerktoegang tot Supabase vanuit
 deze sandbox, zelfde beperking als bij elke andere Edge Function hier).
 
+### Motivering aangevuld voor DSA artikel 17 (`0044_moderation_actions_duration.sql`)
+
+Vult de motiveringsmail en `ModerationActionModal.tsx` aan zodat de
+motivering beter aansluit bij DSA artikel 17 - **alleen tekst/velden**,
+geen wijziging in wat een beslissing feitelijk uitvoert.
+
+- **Redencategorie in de mail**: de ingevulde `reden_categorie` stond
+  voorheen niet in de mail - staat nu als aparte "Reden:"-regel, direct
+  boven "Feiten en omstandigheden:".
+- **Hoe we het hebben opgemerkt**: een nieuwe regel "Hoe we hiervan op
+  de hoogte kwamen:" - `"via een melding van een andere gebruiker"` als
+  `moderation_actions.report_id` niet `null` is, anders `"door eigen
+  onderzoek van ons team"` (`sourceText()` in
+  `send-moderation-decision/index.ts`). Noemt **nooit** de identiteit
+  van de melder - alleen óf er een melding was, niet van wie.
+- **Duur en reikwijdte** (nieuwe kolom `duur_omschrijving`, text,
+  nullable, max. 300 tekens): `ModerationActionModal.tsx` toont een
+  **verplicht** veld "Duur en reikwijdte" (bv. "7 dagen, geen berichten
+  kunnen sturen") **alleen** bij actie `beperking` of `schorsing` - niet
+  bij `content_verwijderd`, `account_verwijderd` of `geen_actie`. In de
+  mail staat de regel "Duur en reikwijdte:" alleen als dit veld gevuld
+  is. Bestaande RLS/grants op `moderation_actions` zijn ongewijzigd - de
+  tabel heeft alleen tabel-brede grants, dus een nieuwe kolom erft
+  automatisch dezelfde rechten als elke andere kolom.
+- **Escaping**: `reden_categorie` en `duur_omschrijving` worden nu ook
+  door `escapeHtml()` gehaald in de mail, zoals `toelichting_feiten` dat
+  al deed - voorkomt dat moderator-ingevoerde tekst met `<`/`>`/`&`/`"`/
+  `'` de HTML-structuur van de mail breekt.
+- **Teksten**: alle nieuwe labels/hints/mailregels staan in
+  `constants/moderationTexts.ts`, gemarkeerd `[controleren door
+  jurist]` - zelfde concept-status als de rest van dat bestand. De
+  Edge Function herhaalt de mailregels zelf inline (kan het bestand om
+  runtime-redenen niet importeren, zie dat bestand's module-doc) - hou
+  beide in de gaten bij een latere tekstwijziging.
+
+Draai `0044_moderation_actions_duration.sql` op je bestaande database
+(ná `0043`) - `0001_init.sql` is bewust niet bijgewerkt, zelfde reden
+als bij `0043`. Controleer na het draaien met:
+
+```sql
+select
+  (select data_type from information_schema.columns where table_schema = 'public' and table_name = 'moderation_actions'
+     and column_name = 'duur_omschrijving') as duur_omschrijving_type,
+  (select count(*) from pg_constraint where conrelid = 'public.moderation_actions'::regclass
+     and conname = 'moderation_actions_duur_omschrijving_length') as has_length_constraint;
+-- verwacht: 'text', 1
+```
+
+**Herdeploy de Edge Function** (de mailtekst is gewijzigd, de database-
+kant alleen niet voldoende):
+```bash
+supabase functions deploy send-moderation-decision
+```
+(zonder `--no-verify-jwt` - deze functie wordt aangeroepen met een
+ingelogde gebruiker's JWT, niet door een database webhook, zelfde
+reden als bij de oorspronkelijke deploy-instructie hierboven.)
+
+**Test voor de mailtekst**: `supabase/functions/send-moderation-decision/
+buildEmail.test.ts` (Deno-test, importeert `buildDecisionEmailHtml`/
+`sourceText` rechtstreeks uit `index.ts` - de `Deno.serve()`-aanroep
+staat sinds deze taak achter `if (import.meta.main)` zodat dit
+importeren geen echte server start). Dekt: de "Reden:"-regel vóór
+"Feiten en omstandigheden:", beide varianten van "hoe we het hebben
+opgemerkt" (met/zonder `report_id`, zonder ooit een melder-identiteit),
+"Duur en reikwijdte" met/zonder `duur_omschrijving`, en escaping van
+`<script>`/`&`/`"`-achtige invoer in reden/feiten/duur. Draai met:
+```bash
+deno test supabase/functions/send-moderation-decision/buildEmail.test.ts
+```
+
+**Getest**: `npx tsc --noEmit` blijft schoon en `npx expo export
+--platform android` bouwt de bundel succesvol. Migratie `0044` lokaal
+getest tegen een tijdelijke Postgres-database (idempotent; 300 tekens
+toegestaan, 301 geweigerd door de nieuwe check-constraint; `null`
+blijft toegestaan voor acties zonder duur; bestaande rechten op
+`moderation_actions` ongewijzigd bevestigd). **De Deno-test zelf kon in
+deze sandbox niet daadwerkelijk uitgevoerd worden** - er is hier geen
+`deno`-binary beschikbaar (`command -v deno` geeft niets terug, in
+tegenstelling tot een eerdere taak in dit project die dat kennelijk wel
+had). De syntax/logica is zorgvuldig nagelopen (inclusief de exacte
+`escapeHtml()`-volgorde en -uitvoer per testcase), maar dit is niet
+bevestigd door een echte testrun - draai `deno test` hierboven zelf
+(lokaal of in CI) vóór het mergen. **Er is in dit project geen `lint`-
+npm-script en geen ESLint-configuratie** (`package.json` heeft alleen
+`typecheck`) - er is dus geen aparte lint-stap om te draaien; als er
+wel een lint-workflow gewenst is, is dat een losse taak.
+
 ## Meldingencentrum
 
 Het belletje-icoon in `TopBar.tsx` navigeerde voorheen naar `PostsFeedScreen`

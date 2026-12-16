@@ -1434,21 +1434,23 @@ export type ModerationAction = {
   automatisch_beslist: boolean;
   beslist_door: string | null;
   uitzondering_geen_motivering: boolean;
+  /** Verplicht bij 'beperking'/'schorsing' (zie ModerationActionModal.tsx), anders null - max. 300 tekens (0044_moderation_actions_duration.sql). */
+  duur_omschrijving: string | null;
   motivering_verstuurd_at: string | null;
   created_at: string;
   target: Profile | null;
 };
+
+const MODERATION_ACTION_COLUMNS =
+  "id, report_id, target_user_id, actie, reden_categorie, toelichting_feiten, grondslag, automatisch_beslist, " +
+  "beslist_door, uitzondering_geen_motivering, duur_omschrijving, motivering_verstuurd_at, created_at";
 
 /** Voor "toon per melding het logboek" (ModerationScreen.tsx) - haalt alle al vastgelegde beslissingen op voor een lijst meldingen in één keer. */
 export async function fetchModerationActionsForReports(reportIds: string[]): Promise<ModerationAction[]> {
   if (reportIds.length === 0) return [];
   const { data, error } = await supabase
     .from("moderation_actions")
-    .select(
-      `id, report_id, target_user_id, actie, reden_categorie, toelichting_feiten, grondslag, automatisch_beslist,
-       beslist_door, uitzondering_geen_motivering, motivering_verstuurd_at, created_at,
-       target:profiles!moderation_actions_target_user_id_fkey(${PROFILE_COLUMNS})`
-    )
+    .select(`${MODERATION_ACTION_COLUMNS}, target:profiles!moderation_actions_target_user_id_fkey(${PROFILE_COLUMNS})`)
     .in("report_id", reportIds)
     .order("created_at", { ascending: false });
   if (error) throw error;
@@ -1464,6 +1466,8 @@ export type RecordModerationActionInput = {
   /** 'wet' of 'voorwaarden_artikel_<nummer>' - zie 0043_moderation_actions.sql's check-constraint. */
   grondslag: string;
   uitzonderingGeenMotivering: boolean;
+  /** Verplicht bij 'beperking'/'schorsing', anders null/weggelaten - max. 300 tekens. */
+  duurOmschrijving?: string | null;
 };
 
 /**
@@ -1488,12 +1492,9 @@ export async function recordModerationAction(beslistDoor: string, input: RecordM
       grondslag: input.grondslag,
       beslist_door: beslistDoor,
       uitzondering_geen_motivering: input.uitzonderingGeenMotivering,
+      duur_omschrijving: input.duurOmschrijving ?? null,
     })
-    .select(
-      `id, report_id, target_user_id, actie, reden_categorie, toelichting_feiten, grondslag, automatisch_beslist,
-       beslist_door, uitzondering_geen_motivering, motivering_verstuurd_at, created_at,
-       target:profiles!moderation_actions_target_user_id_fkey(${PROFILE_COLUMNS})`
-    )
+    .select(`${MODERATION_ACTION_COLUMNS}, target:profiles!moderation_actions_target_user_id_fkey(${PROFILE_COLUMNS})`)
     .single();
   if (error) throw error;
   return data as unknown as ModerationAction;
