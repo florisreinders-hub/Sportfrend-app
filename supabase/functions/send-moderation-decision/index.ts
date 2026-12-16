@@ -1,0 +1,236 @@
+// Supabase Edge Function: sends the motiveringsmail (statement of
+// reasons - art. 9 Algemene Voorwaarden v4, vergelijkbaar met de DSA's
+// motiveringsplicht) for an already-logged moderation decision -
+// called from ModerationScreen.tsx's "Beslissing vastleggen"-formulier,
+// right after recordModerationAction() (lib/api.ts) inserted the
+// public.moderation_actions row under RLS (is_moderator()-gated, see
+// 0043_moderation_actions.sql).
+//
+// This function does NOT decide whether to act, and does NOT insert the
+// moderation_actions row itself (the client already did that, under
+// RLS) - it only re-verifies that the caller is actually the moderator
+// (defense in depth: never send a legally-worded decision e-mail on the
+// moderator's behalf without checking that it's really them), reads the
+// row back with the service-role key, and sends (or deliberately skips)
+// the e-mail. The in-app notification to the affected user is NOT sent
+// from here - that already happened synchronously via the
+// notify_on_moderation_action() trigger at INSERT time (same migration),
+// so it doesn't depend on this function, Resend, or the network at all.
+//
+// Skips sending (returns { skipped: true }) in exactly the two cases the
+// task required:
+//   - actie = 'geen_actie' (no decision was actually taken against the user)
+//   - uitzondering_geen_motivering = true (the law forbids a motivering,
+//     e.g. an ongoing criminal investigation)
+//
+// ALLE tekst hieronder is CONCEPT-TEKST, nog niet juridisch
+// gecontroleerd - zelfde status als withdraw-subscription/index.ts's
+// e-mailtekst en constants/moderationTexts.ts (de app-kant, die om
+// runtime-redenen niet door deze Deno-functie geïmporteerd kan worden -
+// zie dat bestand's module-doc). Volgt zo goed mogelijk artikel 9 van de
+// Algemene Voorwaarden v4: welke actie, de feiten en omstandigheden, of
+// de beslissing (deels) automatisch is genomen, de grondslag, hoe
+// bezwaar te maken (e-mail, binnen 6 maanden) en de mogelijkheid om naar
+// de rechter te stappen.
+//
+// Deploy with the Supabase CLI (this sandbox has no network path to
+// Supabase's API):
+//   supabase functions deploy send-moderation-decision
+//
+// Requires the same RESEND_API_KEY / (optional) RESEND_FROM_EMAIL
+// secrets already set up for send-support-email/withdraw-subscription -
+// nothing new to configure for e-mail. Uses SUPABASE_SERVICE_ROLE_KEY
+// (already set for every other Edge Function in this project).
+
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
+
+const SUPPORT_INBOX = "info.sportfrend@gmail.com";
+const OBJECTION_WINDOW_MONTHS = 6;
+
+const corsHeaders = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+};
+
+function jsonResponse(body: Record<string, unknown>, status: number) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { ...corsHeaders, "Content-Type": "application/json" },
+  });
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#039;");
+}
+
+const DATE_FORMATTER = new Intl.DateTimeFormat("nl-NL", {
+  dateStyle: "long",
+  timeStyle: "short",
+  timeZone: "Europe/Amsterdam",
+});
+
+const ACTIE_LABELS: Record<string, string> = {
+  content_verwijderd: "Je content is verwijderd",
+  beperking: "Je account is beperkt",
+  schorsing: "Je account is geschorst",
+  account_verwijderd: "Je account is verwijderd",
+};
+
+function grondslagLabel(grondslag: string): string {
+  if (grondslag === "wet") return "een wettelijke verplichting";
+  const match = grondslag.match(/^voorwaarden_artikel_(.+)$/);
+  if (match) return `artikel ${match[1]} van onze Algemene Voorwaarden`;
+  return grondslag;
+}
+
+function buildDecisionEmailHtml(params: {
+  actieLabel: string;
+  toelichtingFeiten: string;
+  grondslagText: string;
+  automatischBeslist: boolean;
+  createdAtFormatted: string;
+}): string {
+  const { actieLabel, toelichtingFeiten, grondslagText, automatischBeslist, createdAtFormatted } = params;
+  return `
+    <p>Beste gebruiker,</p>
+    <p>We laten je weten dat we een beslissing hebben genomen over jouw account of content op Sportfrend, op
+    <strong>${escapeHtml(createdAtFormatted)}</strong>.</p>
+    <p><strong>Beslissing:</strong> ${escapeHtml(actieLabel)}.</p>
+    <p><strong>Feiten en omstandigheden:</strong><br/>${escapeHtml(toelichtingFeiten).replace(/\n/g, "<br/>")}</p>
+    <p><strong>Is deze beslissing (deels) automatisch genomen?</strong>
+    ${automatischBeslist ? "Ja, (mede) door een geautomatiseerd systeem." : "Nee, een medewerker heeft dit persoonlijk beoordeeld."}</p>
+    <p><strong>Grondslag:</strong> deze beslissing is gebaseerd op ${escapeHtml(grondslagText)}.</p>
+    <p><strong>Ben je het er niet mee eens?</strong> Je kunt binnen ${OBJECTION_WINDOW_MONTHS} maanden na deze
+    beslissing bezwaar maken door te mailen naar
+    <a href="mailto:${SUPPORT_INBOX}">${SUPPORT_INBOX}</a>. Je kunt in plaats daarvan, of daarnaast, ook altijd
+    naar de rechter stappen.</p>
+    <p>Met vriendelijke groet,<br/>Sportfrend</p>
+  `;
+}
+
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") {
+    return new Response("ok", { headers: corsHeaders });
+  }
+  if (req.method !== "POST") {
+    return jsonResponse({ error: "Alleen POST wordt ondersteund." }, 405);
+  }
+
+  try {
+    const authHeader = req.headers.get("Authorization");
+    if (!authHeader) {
+      return jsonResponse({ error: "Niet ingelogd." }, 401);
+    }
+
+    const supabaseClient = createClient(
+      Deno.env.get("SUPABASE_URL") ?? "",
+      Deno.env.get("SUPABASE_ANON_KEY") ?? "",
+      { global: { headers: { Authorization: authHeader } } }
+    );
+
+    const {
+      data: { user },
+      error: userError,
+    } = await supabaseClient.auth.getUser();
+    if (userError || !user) {
+      return jsonResponse({ error: "Niet ingelogd." }, 401);
+    }
+
+    // Re-verificatie dat de aanroeper daadwerkelijk de moderator is -
+    // dezelfde database-functie die ook elke RLS-policy gebruikt
+    // (0029_moderation_dashboard.sql), nu met de aanroeper's eigen JWT
+    // zodat auth.uid() daarbinnen correct naar déze gebruiker wijst.
+    const { data: isModerator, error: isModeratorError } = await supabaseClient.rpc("is_moderator");
+    if (isModeratorError || isModerator !== true) {
+      return jsonResponse({ error: "Geen toegang." }, 403);
+    }
+
+    const body = await req.json().catch(() => ({}) as Record<string, unknown>);
+    const actionId = typeof body?.actionId === "string" ? body.actionId : null;
+    if (!actionId) {
+      return jsonResponse({ error: "actionId ontbreekt." }, 400);
+    }
+
+    const admin = createClient(Deno.env.get("SUPABASE_URL") ?? "", Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "");
+
+    const { data: action, error: actionError } = await admin
+      .from("moderation_actions")
+      .select(
+        "id, target_user_id, actie, toelichting_feiten, grondslag, automatisch_beslist, uitzondering_geen_motivering, motivering_verstuurd_at, created_at"
+      )
+      .eq("id", actionId)
+      .maybeSingle();
+    if (actionError) {
+      console.error("send-moderation-decision: kon moderation_actions-rij niet lezen:", actionError);
+      return jsonResponse({ error: "Kon de beslissing niet lezen." }, 500);
+    }
+    if (!action) {
+      return jsonResponse({ error: "Beslissing niet gevonden." }, 404);
+    }
+
+    // Zie de module-doc hierboven - dit zijn de twee gevallen waarin NOOIT
+    // een motivering verstuurd mag worden.
+    if (action.actie === "geen_actie" || action.uitzondering_geen_motivering) {
+      return jsonResponse({ success: true, emailSent: false, skipped: true }, 200);
+    }
+
+    const resendApiKey = Deno.env.get("RESEND_API_KEY");
+    if (!resendApiKey) {
+      console.error("send-moderation-decision: RESEND_API_KEY ontbreekt - beslissing vastgelegd maar GEEN motiveringsmail verstuurd.");
+      return jsonResponse({ success: true, emailSent: false, skipped: false }, 200);
+    }
+
+    const { data: targetUser, error: targetUserError } = await admin.auth.admin.getUserById(action.target_user_id);
+    if (targetUserError || !targetUser?.user?.email) {
+      console.error("send-moderation-decision: kon e-mailadres van getroffen gebruiker niet ophalen:", targetUserError);
+      return jsonResponse({ success: true, emailSent: false, skipped: false }, 200);
+    }
+
+    const fromAddress = Deno.env.get("RESEND_FROM_EMAIL") ?? "Sportfrend <onboarding@resend.dev>";
+    const actieLabel = ACTIE_LABELS[action.actie] ?? action.actie;
+    const createdAtFormatted = DATE_FORMATTER.format(new Date(action.created_at));
+
+    const resendResponse = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${resendApiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        from: fromAddress,
+        to: [targetUser.user.email],
+        subject: "Beslissing over je account of content - Sportfrend",
+        html: buildDecisionEmailHtml({
+          actieLabel,
+          toelichtingFeiten: action.toelichting_feiten,
+          grondslagText: grondslagLabel(action.grondslag),
+          automatischBeslist: action.automatisch_beslist,
+          createdAtFormatted,
+        }),
+      }),
+    });
+
+    if (!resendResponse.ok) {
+      console.error("send-moderation-decision: Resend API error:", resendResponse.status, await resendResponse.text());
+      return jsonResponse({ success: true, emailSent: false, skipped: false }, 200);
+    }
+
+    const { error: updateError } = await admin
+      .from("moderation_actions")
+      .update({ motivering_verstuurd_at: new Date().toISOString() })
+      .eq("id", actionId);
+    if (updateError) {
+      console.error("send-moderation-decision: kon motivering_verstuurd_at niet bijwerken:", updateError);
+    }
+
+    return jsonResponse({ success: true, emailSent: true, skipped: false }, 200);
+  } catch (error) {
+    console.error("send-moderation-decision error:", error);
+    return jsonResponse({ error: "Er is iets misgegaan." }, 500);
+  }
+});

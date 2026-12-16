@@ -47,7 +47,7 @@ export default function MatchScreen({ route, navigation }: Props) {
     if (!body || !session?.user) return;
     const flagged = await checkContentFilter(body);
     if (flagged.length > 0) {
-      showContentFilterBlockedAlert("bericht", "verstuurd");
+      showContentFilterBlockedAlert("bericht", "verstuurd", flagged);
       return;
     }
     setError(null);

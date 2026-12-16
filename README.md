@@ -1797,13 +1797,21 @@ gemirrored in `0001_init.sql` voor nieuwe installaties):
   roept `find_flagged_words()` aan (faalt open - een mislukte aanroep
   laat de poging client-side doorgaan, de server-side trigger hierboven
   is dan het vangnet, net als elke andere optionele status-RPC in dit
-  project) en `showContentFilterBlockedAlert(what, participle)` toont de
-  "Ongepaste taal"-melding met alleen een "OK"-knop - geen "toch
-  versturen"-optie. Aangeroepen vanuit `EditProfileScreen.tsx` (bio),
-  `ChatDetailScreen.tsx` (bericht, ook bij een afbeelding met bijschrift),
-  `NewPostScreen.tsx` (post), `TrainingFormModal.tsx` (opmerking, alleen
-  als niet leeg) en `MatchScreen.tsx` (het allereerste bericht na een
-  nieuwe match/"CONNECTIE!").
+  project) en `showContentFilterBlockedAlert(what, participle,
+  matchedWords)` toont de "Niet toegestane taal"-melding - geen "toch
+  versturen"-optie. Sinds het moderatiebeslissingen-logboek (zie dat
+  hoofdstuk hieronder) noemt de melding ook de getroffen woord(en)
+  (`matchedWords`, al beschikbaar via `checkContentFilter()`'s eigen
+  return-waarde op elke aanroepplek) voor een duidelijkere "waarom", en
+  heeft een tweede knop, "Beoordeling vragen" - opent een `mailto:`-link
+  naar `info.sportfrend@gmail.com` zonder ooit de geblokkeerde tekst zelf
+  mee te sturen (die wordt nergens bewaard, zie hierboven). Teksten in
+  `constants/moderationTexts.ts` (concept). Aangeroepen vanuit
+  `EditProfileScreen.tsx` (bio), `ChatDetailScreen.tsx` (bericht, ook bij
+  een afbeelding met bijschrift), `NewPostScreen.tsx` (post),
+  `TrainingFormModal.tsx` (opmerking, alleen als niet leeg) en
+  `MatchScreen.tsx` (het allereerste bericht na een nieuwe match/
+  "CONNECTIE!").
 
 Draai `0027_content_filter.sql` gevolgd door
 `0028_content_filter_hard_block.sql` op je bestaande database (als
@@ -2112,6 +2120,140 @@ een foutmelding van Resend zelf (getest met een gemockte `429`) geeft
 type-fouten. Geen app-/clientcode gewijzigd in deze taak, dus geen nieuwe
 preview build nodig.
 
+## Moderatiebeslissingen-logboek en motiveringsplicht (art. 9)
+
+Logboek van moderatiebeslissingen + motiveringsplicht, zoals beschreven
+in artikel 9 van de Algemene Voorwaarden v4 (DSA-meldingen, motivering,
+bezwaar). Drie delen: een nieuwe tabel, een "Beslissing vastleggen"-
+formulier in het moderatie-overzicht, en een nieuwe Edge Function die de
+motiveringsmail verstuurt.
+
+**`0043_moderation_actions.sql`** - `public.moderation_actions`: `id`,
+`report_id` (nullable - hoeft niet aan een formele melding te hangen,
+bv. bij een reactie op `flagged_content`), `target_user_id`, `actie`
+(`content_verwijderd`/`beperking`/`schorsing`/`account_verwijderd`/
+`geen_actie`), `reden_categorie`, `toelichting_feiten`, `grondslag`
+(`'wet'` of `'voorwaarden_artikel_<nummer>'`), `automatisch_beslist`,
+`beslist_door`, `uitzondering_geen_motivering`, `motivering_verstuurd_at`,
+`created_at`.
+
+**Bewust géén rij per automatische woordenfilter-blokkade** - dit
+logboek is uitsluitend voor door de moderator zelf beoordeelde en
+vastgelegde beslissingen. Elke scheldwoord-blokkade (0028) zou anders
+een formele motiveringsmail triggeren, wat bij actief gebruik tot veel
+e-mails zou leiden; het woordenfilter krijgt in plaats daarvan alleen
+een duidelijkere in-app melding (zie "Contentfilter" hierboven).
+
+**`toelichting_feiten` bevat met opzet geen kopie van de oorspronkelijke
+berichtinhoud** - de moderator schrijft een korte, feitelijke
+samenvatting in eigen woorden, net zoals `flagged_content` ook nooit de
+geblokkeerde tekst zelf opslaat (alleen de getroffen woorden). "Geen
+berichtinhoud langer bewaren dan nodig voor de beslissing" is zo
+vormgegeven als een bewuste beperking van wát deze tabel opslaat, niet
+als een opschoonregel achteraf.
+
+**RLS**: de moderator (`is_moderator()`) leest en schrijft alle rijen
+("Moderator can view/insert/update moderation actions"); de getroffen
+gebruiker (`target_user_id = auth.uid()`) leest alleen zijn eigen rijen
+("Users can view their own moderation actions") - geen INSERT/UPDATE
+voor een gewone gebruiker. De INSERT-policy controleert ook
+`beslist_door = auth.uid()`, zodat de moderator een beslissing niet op
+naam van een ander account kan vastleggen.
+
+**Twee nieuwe triggers** (zelfde `security definer`-patroon als
+`0032_notifications.sql`):
+- `notify_new_report` (`after insert on reports`) - ontvangstbevestiging
+  voor de **melder** zelf, direct bij het indienen (`type =
+  'report_received'`) - voorheen bestond alleen de "is afgehandeld"-
+  melding bij resolutie (`notify_report_resolved`, ongewijzigd).
+- `notify_moderation_action` (`after insert on moderation_actions`) -
+  melding voor de **getroffen gebruiker** (`type = 'moderation_decision'`),
+  behalve bij `actie = 'geen_actie'` of `uitzondering_geen_motivering =
+  true` - precies de twee gevallen waarin geen motivering mag.
+
+**Client-kant**:
+- `lib/api.ts`: `fetchModerationActionsForReports(reportIds)` (voor "toon
+  per melding het logboek"), `recordModerationAction(beslistDoor, input)`
+  (schrijft de rij, onder RLS), `sendModerationDecisionEmail(actionId)`
+  (roept de Edge Function hieronder aan).
+- `components/ModerationActionModal.tsx`: het "Beslissing vastleggen"-
+  formulier - actie (picker), redencategorie, feiten en omstandigheden,
+  grondslag (Voorwaarden + artikelnummer, of Wet), en de
+  `uitzondering_geen_motivering`-checkbox (standaard uit). Bereikbaar
+  vanuit zowel "Openstaande rapportages" (met `report_id`) als "Recent
+  gemarkeerde content" (zonder `report_id`) in `ModerationScreen.tsx`,
+  die nu ook het al vastgelegde logboek per melding toont, en een
+  teller voor meldingen ouder dan 48 uur (het gestelde streven).
+- `constants/moderationTexts.ts`: alle nieuwe teksten (concept, nog niet
+  juridisch gecontroleerd) bij elkaar - zie dat bestand's module-doc.
+
+**`supabase/functions/send-moderation-decision/index.ts`** - verstuurt de
+motiveringsmail via Resend (zelfde secrets als `send-support-email`/
+`withdraw-subscription`, niets nieuws te configureren), nadat de client
+de rij al onder RLS heeft weggeschreven. Herverifieert zelf opnieuw dat
+de aanroeper de moderator is (`is_moderator()` via de aanroeper's eigen
+JWT) voordat er iets verstuurd wordt. Slaat het versturen bewust over
+(`skipped: true`) bij `actie = 'geen_actie'` of
+`uitzondering_geen_motivering = true`. De e-mail zelf bevat: welke
+actie, de feiten en omstandigheden, of de beslissing (deels) automatisch
+is genomen, de grondslag, en hoe bezwaar te maken (e-mail naar
+`info.sportfrend@gmail.com`, binnen 6 maanden) of naar de rechter te
+stappen. CONCEPT-TEKST, zelfde status als `constants/moderationTexts.ts`
+(kan die tekst om runtime-redenen niet importeren - Deno, los van de
+Metro/RN-bundel - en herhaalt daarom inhoudelijk gelijke tekst inline).
+
+Deploy met:
+```bash
+supabase functions deploy send-moderation-decision
+```
+
+Draai `0043_moderation_actions.sql` op je bestaande database -
+`0001_init.sql` is bewust **niet** bijgewerkt voor deze migratie (in
+tegenstelling tot eerdere migraties in dit project) omdat een losse,
+zelfstandige migratie hier even goed werkt en dit bestand al behoorlijk
+omvangrijk is; draai gewoon beide bestanden in volgorde op een nieuwe
+installatie. Controleer na het draaien met:
+
+```sql
+select
+  (select count(*) from pg_proc where proname = 'notify_on_new_report' and pronamespace = 'public'::regnamespace) as has_report_fn,
+  (select count(*) from pg_proc where proname = 'notify_on_moderation_action' and pronamespace = 'public'::regnamespace) as has_action_fn,
+  (select count(*) from pg_trigger where tgname = 'notify_new_report' and not tgisinternal) as has_report_trigger,
+  (select count(*) from pg_trigger where tgname = 'notify_moderation_action' and not tgisinternal) as has_action_trigger,
+  (select count(*) from pg_policies where schemaname = 'public' and tablename = 'moderation_actions') as moderation_actions_policies,
+  (select count(*) from pg_constraint where conrelid = 'public.notifications'::regclass and contype = 'c'
+     and pg_get_constraintdef(oid) ilike '%moderation_decision%' and pg_get_constraintdef(oid) ilike '%report_received%') as notifications_type_updated;
+-- verwacht: 1, 1, 1, 1, 4, 1
+```
+
+De migratie zelf bevat ook een zelfcontrolerend `do $$ ... $$`-blok
+onderaan (zelfde aanpak als `0022`-`0041`) dat bij het draaien zelf al
+een specifieke `EXCEPTION` opwerpt zodra iets hiervan niet klopt.
+
+**Bewaartermijn: TODO, geen automatische opschoning** - maximaal 24
+maanden na afsluiting (zie privacyverklaring v4), maar dit project
+gebruikt nergens `pg_cron` of een vergelijkbare periodieke taak. Zie de
+TODO in `0043_moderation_actions.sql` zelf voor wat daarvoor nog nodig
+is ("afsluiting" is nu nergens apart gemodelleerd) - zelfde bewuste
+keuze als bij `withdrawal_requests`/`purchase_consents`.
+
+**Getest**: lokaal (los Postgres-schema met minimale stand-ins voor
+`auth.users`/`profiles`/`reports`/`notifications`, geen netwerktoegang
+tot Supabase vanuit deze omgeving) - de migratie draait idempotent; een
+nieuwe rapportage geeft meteen een `report_received`-melding voor de
+melder; een vastgelegde beslissing geeft een `moderation_decision`-
+melding voor de getroffen gebruiker, maar niet bij `'geen_actie'` en
+niet bij `uitzondering_geen_motivering = true` (beide expliciet
+getest); RLS bevestigd: een niet-moderator kan niet inserten/lezen van
+andermans rijen, de moderator wel, en de getroffen gebruiker leest
+alleen zijn eigen rij; de `grondslag`-check-constraint weigert een
+ongeldige waarde. `npx tsc --noEmit` blijft schoon en `npx expo export
+--platform android` bouwt de bundel succesvol. De Edge Function zelf
+(Deno, buiten `tsc`'s scope) is handmatig nagelopen tegen hetzelfde
+patroon als `withdraw-subscription/index.ts` - een live Resend-/
+Supabase-deploy-test kon niet (geen netwerktoegang tot Supabase vanuit
+deze sandbox, zelfde beperking als bij elke andere Edge Function hier).
+
 ## Meldingencentrum
 
 Het belletje-icoon in `TopBar.tsx` navigeerde voorheen naar `PostsFeedScreen`
@@ -2121,7 +2263,9 @@ gevuld via database-triggers (nooit door de client zelf - zie de RLS-
 afweging hieronder), en een nieuw scherm (`NotificationsScreen.tsx`).
 
 **`0032_notifications.sql`** - `public.notifications`: `id`, `user_id`
-(ontvanger), `type` (`match`/`message`/`moderation_update`),
+(ontvanger), `type` (`match`/`message`/`moderation_update`, sinds
+`0043_moderation_actions.sql` ook `report_received`/`moderation_decision`
+- zie "Moderatiebeslissingen-logboek en motiveringsplicht" hieronder),
 `reference_id`, `is_read`, `created_at`. `reference_id` heeft bewust
 **geen** foreign key - het wijst, afhankelijk van `type`, naar een
 `matches.id` (`match`/`message` - hetzelfde id dat `ChatDetail` als

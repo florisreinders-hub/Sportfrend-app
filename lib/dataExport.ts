@@ -125,6 +125,8 @@ const NOTIFICATION_TYPE_LABELS: Record<OwnNotification["type"], string> = {
   match: "Nieuwe connectie",
   message: "Nieuw bericht",
   moderation_update: "Rapportage afgehandeld",
+  report_received: "Melding ontvangen",
+  moderation_decision: "Beslissing over account/content",
 };
 
 /** Plain text - used both for the in-app view (DataExportScreen) and as the export e-mail's body. */
