@@ -78,3 +78,37 @@ export const MODERATION_EXCEPTION_EXPLANATION =
 export const MODERATION_FACTS_HINT =
   "Beschrijf kort en feitelijk wat er is gebeurd - geen letterlijke kopie van berichtinhoud nodig, alleen de " +
   "relevante feiten en omstandigheden voor deze beslissing.";
+
+/**
+ * [controleren door jurist] "Duur en reikwijdte" - verplicht veld in
+ * ModerationActionModal.tsx, maar ALLEEN bij actie 'beperking' of
+ * 'schorsing' (zie 0044_moderation_actions_duration.sql's
+ * duur_omschrijving-kolom). Niet getoond/verplicht bij
+ * content_verwijderd, account_verwijderd of geen_actie.
+ */
+export const MODERATION_DURATION_LABEL = "Duur en reikwijdte";
+export const MODERATION_DURATION_PLACEHOLDER = "Bijv. 7 dagen, geen berichten kunnen sturen";
+export const MODERATION_DURATION_HINT =
+  "Verplicht bij een beperking of schorsing: hoe lang duurt deze maatregel, en wat houdt hij precies in?";
+export const MODERATION_DURATION_MAX_LENGTH = 300;
+
+// ─────────────────────────────────────────────────────────────────────────
+// Mailregels van de motiveringsmail (supabase/functions/
+// send-moderation-decision/index.ts) - zie deze bestand's module-doc
+// hierboven voor waarom de Edge Function deze CONSTANTEN zelf niet kan
+// importeren en in plaats daarvan zijn eigen, inhoudelijk gelijke kopie
+// inline houdt. Pas bij een tekstwijziging ALTIJD beide plekken aan.
+// [controleren door jurist] - DSA artikel 17: redencategorie, hoe de
+// overtreding is opgemerkt (nooit de identiteit van de melder), en de
+// duur/reikwijdte van een beperking/schorsing.
+// ─────────────────────────────────────────────────────────────────────────
+export const MODERATION_EMAIL_REASON_LABEL = "Reden:";
+
+export const MODERATION_EMAIL_SOURCE_LABEL = "Hoe we hiervan op de hoogte kwamen:";
+/** Getoond wanneer moderation_actions.report_id niet null is - noemt bewust NOOIT de identiteit van de melder. */
+export const MODERATION_EMAIL_SOURCE_VIA_REPORT = "via een melding van een andere gebruiker";
+/** Getoond wanneer moderation_actions.report_id null is. */
+export const MODERATION_EMAIL_SOURCE_VIA_INVESTIGATION = "door eigen onderzoek van ons team";
+
+/** Alleen getoond in de mail als duur_omschrijving gevuld is. */
+export const MODERATION_EMAIL_DURATION_LABEL = "Duur en reikwijdte:";
