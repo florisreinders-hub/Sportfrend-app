@@ -222,7 +222,7 @@ export default function ChatDetailScreen({ route, navigation }: Props) {
     const body = draft.trim();
     const flagged = await checkContentFilter(body);
     if (flagged.length > 0) {
-      showContentFilterBlockedAlert("bericht", "verstuurd");
+      showContentFilterBlockedAlert("bericht", "verstuurd", flagged);
       return;
     }
     setDraft("");
@@ -249,7 +249,7 @@ export default function ChatDetailScreen({ route, navigation }: Props) {
     if (draft.trim()) {
       const flagged = await checkContentFilter(draft);
       if (flagged.length > 0) {
-        showContentFilterBlockedAlert("bericht", "verstuurd");
+        showContentFilterBlockedAlert("bericht", "verstuurd", flagged);
         return;
       }
     }

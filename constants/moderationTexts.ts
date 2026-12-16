@@ -1,0 +1,80 @@
+import { ModerationActionType } from "@/lib/api";
+
+/**
+ * Alle nieuwe teksten voor het moderatiebeslissingen-logboek en de
+ * verbeterde woordenfilter-melding staan hier samen in één bestand.
+ *
+ * CONCEPT-TEKST, NOG NIET JURIDISCH GECONTROLEERD. Volgt zo goed
+ * mogelijk artikel 9 van de Algemene Voorwaarden v4 (DSA-meldingen,
+ * motivering, bezwaar) - diezelfde tekst stond niet ter beschikking bij
+ * het schrijven hiervan (de website is vanuit deze sandbox niet
+ * bereikbaar, zie constants/premiumConsentTexts.ts voor dezelfde eerdere
+ * beperking), dus dit is standaard taal in dezelfde geest als de
+ * bestaande concept-teksten (WithdrawSubscriptionScreen.tsx,
+ * supabase/functions/withdraw-subscription/index.ts).
+ *
+ * De motiveringsmail zelf (supabase/functions/send-moderation-decision/
+ * index.ts) kan deze teksten NIET importeren - Edge Functions draaien in
+ * Deno, los van deze Metro/RN-bundel - en herhaalt daarom zijn eigen,
+ * inhoudelijk gelijke concept-tekst inline, zelfde al bestaande
+ * spanning als withdraw-subscription/WithdrawSubscriptionScreen.tsx.
+ * Hou beide in de gaten bij een latere, juridisch gecontroleerde
+ * tekstwijziging.
+ */
+
+// ─────────────────────────────────────────────────────────────────────────
+// Woordenfilter - duidelijke melding + weg naar menselijke beoordeling
+// (lib/contentFilter.ts)
+// ─────────────────────────────────────────────────────────────────────────
+export const CONTENT_FILTER_BLOCKED_TITLE = "Niet toegestane taal";
+
+/** `what`/`participle` zoals al bij de bestaande aanroepen ("bericht"/"verstuurd", "bio"/"opgeslagen", ...). */
+export function contentFilterBlockedMessage(what: string, participle: string, matchedWords: string[]): string {
+  const wordsText = matchedWords.length > 0 ? ` (het gaat om: "${matchedWords.join('", "')}")` : "";
+  return (
+    `Dit ${what} bevat taalgebruik dat niet is toegestaan${wordsText} en kan niet worden ${participle}. ` +
+    `Pas het aan en probeer opnieuw.\n\nDenk je dat dit onterecht is geblokkeerd? Je kunt een menselijke ` +
+    `beoordeling vragen via e-mail.`
+  );
+}
+
+export const CONTENT_FILTER_REVIEW_BUTTON_LABEL = "Beoordeling vragen";
+export const CONTENT_FILTER_REVIEW_EMAIL = "info.sportfrend@gmail.com";
+
+/** mailto:-link voor "Beoordeling vragen" - bevat met opzet NIET de geblokkeerde tekst zelf (die wordt nergens bewaard, zie 0027/0028_content_filter*.sql). */
+export function contentFilterReviewMailtoUrl(what: string): string {
+  const subject = encodeURIComponent(`Beoordeling gevraagd: geblokkeerd ${what} op Sportfrend`);
+  const body = encodeURIComponent(
+    `Beschrijf hieronder kort wat je probeerde te versturen/opslaan en waarom je denkt dat de blokkade onterecht was:\n\n`
+  );
+  return `mailto:${CONTENT_FILTER_REVIEW_EMAIL}?subject=${subject}&body=${body}`;
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// ModerationActionModal.tsx - "Beslissing vastleggen"
+// ─────────────────────────────────────────────────────────────────────────
+export const MODERATION_ACTIE_LABELS: Record<ModerationActionType, string> = {
+  content_verwijderd: "Content verwijderd",
+  beperking: "Beperking",
+  schorsing: "Schorsing",
+  account_verwijderd: "Account verwijderd",
+  geen_actie: "Geen actie",
+};
+
+export const MODERATION_ACTIE_OPTIONS: { value: ModerationActionType; label: string }[] = (
+  Object.keys(MODERATION_ACTIE_LABELS) as ModerationActionType[]
+).map((value) => ({ value, label: MODERATION_ACTIE_LABELS[value] }));
+
+export const MODERATION_GRONDSLAG_HINT =
+  "Op welke grondslag is dit gebaseerd? Kies 'Voorwaarden' en vul het artikelnummer in (bv. 9), of 'Wet' als het om een wettelijke verplichting gaat.";
+
+export const MODERATION_EXCEPTION_CHECKBOX_LABEL =
+  "Geen motivering versturen (bijv. een lopend strafrechtelijk onderzoek)";
+
+export const MODERATION_EXCEPTION_EXPLANATION =
+  "Vink dit alleen aan als de wet een motivering naar de gebruiker juist verbiedt. De beslissing wordt dan nog " +
+  "steeds vastgelegd, maar er gaat geen motiveringsmail of melding in de app naar de gebruiker.";
+
+export const MODERATION_FACTS_HINT =
+  "Beschrijf kort en feitelijk wat er is gebeurd - geen letterlijke kopie van berichtinhoud nodig, alleen de " +
+  "relevante feiten en omstandigheden voor deze beslissing.";

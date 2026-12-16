@@ -605,7 +605,7 @@ export async function fetchConversations(userId: string): Promise<Conversation[]
 // Meldingencentrum (NotificationsScreen.tsx, TopBar.tsx's belletje-icoon) -
 // zie 0032_notifications.sql voor de triggers die deze rijen aanmaken.
 // ─────────────────────────────────────────────────────────────────────────
-export type NotificationType = "match" | "message" | "moderation_update";
+export type NotificationType = "match" | "message" | "moderation_update" | "moderation_decision" | "report_received";
 
 export type AppNotification = {
   id: string;
@@ -613,7 +613,7 @@ export type AppNotification = {
   reference_id: string;
   is_read: boolean;
   created_at: string;
-  /** Alleen gezet voor 'match'/'message' - de andere deelnemer van de match die reference_id is. null voor 'moderation_update', of wanneer die match inmiddels niet meer bestaat (bv. "Vriend verwijderen"). */
+  /** Alleen gezet voor 'match'/'message' - de andere deelnemer van de match die reference_id is. null voor 'moderation_update'/'moderation_decision'/'report_received', of wanneer die match inmiddels niet meer bestaat (bv. "Vriend verwijderen"). */
   otherUser: Profile | null;
 };
 
@@ -1278,7 +1278,7 @@ export async function fetchOwnTrainings(userId: string): Promise<OwnTraining[]> 
 }
 
 export type OwnNotification = {
-  type: "match" | "message" | "moderation_update";
+  type: NotificationType;
   reference_id: string;
   is_read: boolean;
   created_at: string;
@@ -1411,4 +1411,107 @@ export async function resolveWithdrawalRequest(requestId: string): Promise<void>
     .select("id")
     .single();
   if (error) throw error;
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// Moderatiebeslissingen-logboek (ModerationScreen.tsx's "Beslissing
+// vastleggen") - zie 0043_moderation_actions.sql. Net als de rest van dit
+// moderatie-overzicht werkt elke functie hieronder voor elke ingelogde
+// gebruiker even goed clientside, maar is_moderator() in de database is
+// de echte grens (RLS: alleen de moderator leest alle rijen/schrijft,
+// zie die migratie).
+// ─────────────────────────────────────────────────────────────────────────
+export type ModerationActionType = "content_verwijderd" | "beperking" | "schorsing" | "account_verwijderd" | "geen_actie";
+
+export type ModerationAction = {
+  id: string;
+  report_id: string | null;
+  target_user_id: string;
+  actie: ModerationActionType;
+  reden_categorie: string;
+  toelichting_feiten: string;
+  grondslag: string;
+  automatisch_beslist: boolean;
+  beslist_door: string | null;
+  uitzondering_geen_motivering: boolean;
+  motivering_verstuurd_at: string | null;
+  created_at: string;
+  target: Profile | null;
+};
+
+/** Voor "toon per melding het logboek" (ModerationScreen.tsx) - haalt alle al vastgelegde beslissingen op voor een lijst meldingen in één keer. */
+export async function fetchModerationActionsForReports(reportIds: string[]): Promise<ModerationAction[]> {
+  if (reportIds.length === 0) return [];
+  const { data, error } = await supabase
+    .from("moderation_actions")
+    .select(
+      `id, report_id, target_user_id, actie, reden_categorie, toelichting_feiten, grondslag, automatisch_beslist,
+       beslist_door, uitzondering_geen_motivering, motivering_verstuurd_at, created_at,
+       target:profiles!moderation_actions_target_user_id_fkey(${PROFILE_COLUMNS})`
+    )
+    .in("report_id", reportIds)
+    .order("created_at", { ascending: false });
+  if (error) throw error;
+  return (data ?? []) as unknown as ModerationAction[];
+}
+
+export type RecordModerationActionInput = {
+  reportId: string | null;
+  targetUserId: string;
+  actie: ModerationActionType;
+  redenCategorie: string;
+  toelichtingFeiten: string;
+  /** 'wet' of 'voorwaarden_artikel_<nummer>' - zie 0043_moderation_actions.sql's check-constraint. */
+  grondslag: string;
+  uitzonderingGeenMotivering: boolean;
+};
+
+/**
+ * Legt de beslissing zelf vast (RLS: alleen de moderator, zie de
+ * migratie) - verstuurt zelf NOG GEEN motiveringsmail. Roep daarna
+ * sendModerationDecisionEmail() met het geretourneerde id aan (zie
+ * ModerationActionModal.tsx) - twee losse stappen zodat het vastleggen
+ * van de beslissing nooit mislukt/wacht op de Resend-aanroep.
+ * `.select().single()` (niet een kale insert): de enige betrouwbare
+ * manier om te zien dat de moderator-only RLS-policy dit daadwerkelijk
+ * toestond, zelfde redenering als resolveReport()/resolveWithdrawalRequest().
+ */
+export async function recordModerationAction(beslistDoor: string, input: RecordModerationActionInput): Promise<ModerationAction> {
+  const { data, error } = await supabase
+    .from("moderation_actions")
+    .insert({
+      report_id: input.reportId,
+      target_user_id: input.targetUserId,
+      actie: input.actie,
+      reden_categorie: input.redenCategorie,
+      toelichting_feiten: input.toelichtingFeiten,
+      grondslag: input.grondslag,
+      beslist_door: beslistDoor,
+      uitzondering_geen_motivering: input.uitzonderingGeenMotivering,
+    })
+    .select(
+      `id, report_id, target_user_id, actie, reden_categorie, toelichting_feiten, grondslag, automatisch_beslist,
+       beslist_door, uitzondering_geen_motivering, motivering_verstuurd_at, created_at,
+       target:profiles!moderation_actions_target_user_id_fkey(${PROFILE_COLUMNS})`
+    )
+    .single();
+  if (error) throw error;
+  return data as unknown as ModerationAction;
+}
+
+export type SendModerationDecisionEmailResult = { emailSent: boolean; skipped: boolean };
+
+/**
+ * Stuurt de motiveringsmail voor een al vastgelegde beslissing (zie
+ * recordModerationAction() hierboven) via de Edge Function - die
+ * herverifieert zelf dat de aanroeper de moderator is, en slaat zelf de
+ * verzending over (skipped: true) bij actie = 'geen_actie' of
+ * uitzondering_geen_motivering = true.
+ */
+export async function sendModerationDecisionEmail(actionId: string): Promise<SendModerationDecisionEmailResult> {
+  const { data, error } = await supabase.functions.invoke("send-moderation-decision", {
+    body: { actionId },
+  });
+  if (error) throw error;
+  return { emailSent: data?.emailSent ?? false, skipped: data?.skipped ?? false };
 }

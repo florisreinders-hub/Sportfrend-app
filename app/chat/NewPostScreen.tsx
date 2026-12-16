@@ -51,7 +51,7 @@ export default function NewPostScreen({ navigation, route }: Props) {
     if (!body.trim() || !session?.user || posting) return;
     const flagged = await checkContentFilter(body);
     if (flagged.length > 0) {
-      showContentFilterBlockedAlert("bericht", "geplaatst");
+      showContentFilterBlockedAlert("bericht", "geplaatst", flagged);
       return;
     }
     setError(null);

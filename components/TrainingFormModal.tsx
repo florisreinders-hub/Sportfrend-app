@@ -71,7 +71,7 @@ export function TrainingFormModal({ visible, title, submitLabel, initialValues, 
     if (note.trim()) {
       const flagged = await checkContentFilter(note);
       if (flagged.length > 0) {
-        showContentFilterBlockedAlert("opmerking", "verstuurd");
+        showContentFilterBlockedAlert("opmerking", "verstuurd", flagged);
         return;
       }
     }

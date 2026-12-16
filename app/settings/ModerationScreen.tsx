@@ -7,21 +7,28 @@ import { ScreenContainer } from "@/components/ScreenContainer";
 import { DetailHeader } from "@/components/DetailHeader";
 import { BottomNav, useBottomNavHeight } from "@/components/BottomNav";
 import { Button } from "@/components/Button";
+import { ModerationActionModal } from "@/components/ModerationActionModal";
 import { colors, fonts, fontSizes, radii, spacing } from "@/constants/theme";
 import { useAuth } from "@/lib/AuthContext";
 import { MODERATOR_EMAIL } from "@/constants/moderator";
+import { MODERATION_ACTIE_LABELS } from "@/constants/moderationTexts";
 import { deleteAccount } from "@/lib/auth";
 import {
+  fetchModerationActionsForReports,
   fetchOpenReports,
   fetchOpenWithdrawalRequests,
   fetchRecentFlaggedContent,
   getDataErrorMessage,
+  ModerationAction,
   ModerationFlaggedContent,
   ModerationReport,
   ModerationWithdrawalRequest,
   resolveReport,
   resolveWithdrawalRequest,
 } from "@/lib/api";
+
+const STALE_REPORT_HOURS = 48;
+const MS_PER_HOUR = 60 * 60 * 1000;
 
 type Props = NativeStackScreenProps<RootStackParamList, "Moderation">;
 
@@ -46,6 +53,15 @@ export default function ModerationScreen({ navigation }: Props) {
   const [flagged, setFlagged] = useState<ModerationFlaggedContent[]>([]);
   const [withdrawals, setWithdrawals] = useState<ModerationWithdrawalRequest[]>([]);
   const [busyId, setBusyId] = useState<string | null>(null);
+  // Per report_id - zie fetchModerationActionsForReports() (lib/api.ts).
+  // Gevuld na het laden van reports zelf (heeft de id's nodig), en
+  // bijgewerkt zodra ModerationActionModal een nieuwe beslissing
+  // vastlegt (onActionRecorded), zonder het hele overzicht opnieuw te
+  // laden.
+  const [actionsByReport, setActionsByReport] = useState<Record<string, ModerationAction[]>>({});
+  const [actionTarget, setActionTarget] = useState<{ targetUserId: string; targetName: string; reportId: string | null } | null>(
+    null
+  );
 
   const load = useCallback(() => {
     if (!isModerator) {
@@ -58,6 +74,15 @@ export default function ModerationScreen({ navigation }: Props) {
         setReports(r);
         setFlagged(f);
         setWithdrawals(w);
+        return fetchModerationActionsForReports(r.map((report) => report.id));
+      })
+      .then((actions) => {
+        const grouped: Record<string, ModerationAction[]> = {};
+        for (const action of actions) {
+          if (!action.report_id) continue;
+          (grouped[action.report_id] ??= []).push(action);
+        }
+        setActionsByReport(grouped);
       })
       .catch((e) => {
         console.warn("[ModerationScreen] Kon overzicht niet laden:", e);
@@ -65,6 +90,16 @@ export default function ModerationScreen({ navigation }: Props) {
       })
       .finally(() => setLoading(false));
   }, [isModerator]);
+
+  const onActionRecorded = (action: ModerationAction) => {
+    if (!action.report_id) return;
+    setActionsByReport((prev) => ({
+      ...prev,
+      [action.report_id as string]: [action, ...(prev[action.report_id as string] ?? [])],
+    }));
+  };
+
+  const staleReportsCount = reports.filter((r) => Date.now() - new Date(r.created_at).getTime() > STALE_REPORT_HOURS * MS_PER_HOUR).length;
 
   useFocusEffect(
     useCallback(() => {
@@ -144,6 +179,12 @@ export default function ModerationScreen({ navigation }: Props) {
       ) : (
         <ScrollView contentContainerStyle={[styles.scrollContent, { paddingBottom: bottomNavHeight + spacing.md }]}>
           <Text style={styles.sectionTitle}>Openstaande rapportages ({reports.length})</Text>
+          {staleReportsCount > 0 ? (
+            <Text style={styles.staleWarning}>
+              ⚠ {staleReportsCount} {staleReportsCount === 1 ? "melding ouder" : "meldingen ouder"} dan {STALE_REPORT_HOURS} uur
+              (streven: binnen {STALE_REPORT_HOURS} uur afgehandeld)
+            </Text>
+          ) : null}
           {reports.length === 0 ? (
             <Text style={styles.sectionEmpty}>Geen openstaande rapportages.</Text>
           ) : (
@@ -158,6 +199,23 @@ export default function ModerationScreen({ navigation }: Props) {
                 <View style={styles.statusPill}>
                   <Text style={styles.statusPillText}>{report.status}</Text>
                 </View>
+
+                {(actionsByReport[report.id] ?? []).length > 0 ? (
+                  <View style={styles.logBox}>
+                    <Text style={styles.logTitle}>Logboek</Text>
+                    {(actionsByReport[report.id] ?? []).map((action) => (
+                      <Text key={action.id} style={styles.logEntry}>
+                        {dateFmt(action.created_at)} · {MODERATION_ACTIE_LABELS[action.actie]} ·{" "}
+                        {action.uitzondering_geen_motivering
+                          ? "motivering niet verstuurd (uitzondering)"
+                          : action.motivering_verstuurd_at
+                            ? "motivering verstuurd"
+                            : "motivering (nog) niet verstuurd"}
+                      </Text>
+                    ))}
+                  </View>
+                ) : null}
+
                 <View style={styles.actions}>
                   <Button
                     label="Afgehandeld"
@@ -176,6 +234,18 @@ export default function ModerationScreen({ navigation }: Props) {
                     style={styles.actionButton}
                   />
                 </View>
+                <Button
+                  label="Beslissing vastleggen"
+                  variant="ghost"
+                  onPress={() =>
+                    setActionTarget({
+                      targetUserId: report.reported_id,
+                      targetName: report.reported?.full_name ?? "deze gebruiker",
+                      reportId: report.id,
+                    })
+                  }
+                  style={styles.logButton}
+                />
               </View>
             ))
           )}
@@ -238,11 +308,35 @@ export default function ModerationScreen({ navigation }: Props) {
                     style={styles.actionButton}
                   />
                 </View>
+                <Button
+                  label="Beslissing vastleggen"
+                  variant="ghost"
+                  onPress={() =>
+                    setActionTarget({
+                      targetUserId: row.user_id,
+                      targetName: row.user?.full_name ?? "deze gebruiker",
+                      reportId: null,
+                    })
+                  }
+                  style={styles.logButton}
+                />
               </View>
             ))
           )}
         </ScrollView>
       )}
+
+      {actionTarget && session?.user ? (
+        <ModerationActionModal
+          visible
+          onClose={() => setActionTarget(null)}
+          targetUserId={actionTarget.targetUserId}
+          targetName={actionTarget.targetName}
+          reportId={actionTarget.reportId}
+          beslistDoor={session.user.id}
+          onRecorded={onActionRecorded}
+        />
+      ) : null}
 
       <BottomNav active="menu" />
     </ScreenContainer>
@@ -294,6 +388,33 @@ const styles = StyleSheet.create({
     fontFamily: fonts.bodySemiBold,
     fontSize: fontSizes.sm,
     color: colors.danger,
+    marginTop: spacing.xs,
+  },
+  staleWarning: {
+    fontFamily: fonts.bodySemiBold,
+    fontSize: fontSizes.sm,
+    color: colors.danger,
+    marginBottom: spacing.sm,
+  },
+  logBox: {
+    backgroundColor: colors.surface,
+    borderRadius: radii.sm,
+    padding: spacing.sm,
+    marginTop: spacing.sm,
+  },
+  logTitle: {
+    fontFamily: fonts.bodySemiBold,
+    fontSize: fontSizes.xs,
+    color: colors.textSecondary,
+    marginBottom: 2,
+  },
+  logEntry: {
+    fontFamily: fonts.body,
+    fontSize: fontSizes.xs,
+    color: colors.black,
+    marginTop: 2,
+  },
+  logButton: {
     marginTop: spacing.xs,
   },
   statusPill: {

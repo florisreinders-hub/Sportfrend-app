@@ -23,6 +23,10 @@ function describeNotification(notification: AppNotification): string {
       return `Nieuw bericht van ${name}`;
     case "moderation_update":
       return "Je rapportage is afgehandeld";
+    case "report_received":
+      return "Je melding is ontvangen";
+    case "moderation_decision":
+      return "Er is een beslissing genomen over je account of content";
   }
 }
 
@@ -34,6 +38,10 @@ function iconForNotification(type: AppNotification["type"]): keyof typeof Ionico
       return "chatbubble";
     case "moderation_update":
       return "shield-checkmark";
+    case "report_received":
+      return "checkmark-circle";
+    case "moderation_decision":
+      return "alert-circle";
   }
 }
 
@@ -73,11 +81,18 @@ export default function NotificationsScreen({ navigation }: Props) {
       console.warn("[NotificationsScreen] Kon melding niet als gelezen markeren:", e);
     });
 
-    // 'moderation_update' heeft geen chat/match om naartoe te navigeren
-    // (net als een match/bericht-melding waarvan de match inmiddels niet
-    // meer bestaat, bv. na "Vriend verwijderen" - otherUser is dan null) -
-    // in beide gevallen blijft het bij alleen markeren als gelezen.
-    if (notification.type === "moderation_update" || !notification.otherUser) return;
+    // 'moderation_update'/'moderation_decision'/'report_received' hebben
+    // geen chat/match om naartoe te navigeren (net als een match/bericht-
+    // melding waarvan de match inmiddels niet meer bestaat, bv. na
+    // "Vriend verwijderen" - otherUser is dan null) - in alle gevallen
+    // blijft het bij alleen markeren als gelezen.
+    if (
+      notification.type === "moderation_update" ||
+      notification.type === "moderation_decision" ||
+      notification.type === "report_received" ||
+      !notification.otherUser
+    )
+      return;
 
     navigation.navigate("ChatDetail", {
       chatId: notification.reference_id,
@@ -107,7 +122,7 @@ export default function NotificationsScreen({ navigation }: Props) {
               style={({ pressed }) => [styles.row, !item.is_read && styles.rowUnread, pressed && styles.rowPressed]}
               onPress={() => onPressNotification(item)}
             >
-              {item.type === "moderation_update" ? (
+              {item.type === "moderation_update" || item.type === "moderation_decision" || item.type === "report_received" ? (
                 <View style={styles.iconWrap}>
                   <Ionicons name={iconForNotification(item.type)} size={22} color={colors.primaryDark} />
                 </View>

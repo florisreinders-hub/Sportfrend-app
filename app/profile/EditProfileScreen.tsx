@@ -119,7 +119,7 @@ export default function EditProfileScreen({ navigation }: Props) {
     if (!session?.user) return;
     const flagged = await checkContentFilter(bio);
     if (flagged.length > 0) {
-      showContentFilterBlockedAlert("bio", "opgeslagen");
+      showContentFilterBlockedAlert("bio", "opgeslagen", flagged);
       return;
     }
     setSaving(true);
