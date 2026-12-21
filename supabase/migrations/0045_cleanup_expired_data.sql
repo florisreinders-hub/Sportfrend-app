@@ -44,12 +44,17 @@
 -- ─────────────────────────────────────────────────────────────────────────
 -- Functies zijn in Postgres standaard uitvoerbaar door PUBLIC (dus elke
 -- rol, inclusief authenticated/anon) tenzij dat expliciet wordt
--- ingetrokken. `revoke ... from public` hieronder sluit dat voor
--- iedereen behalve de eigenaar af; de expliciete `grant` daarna geeft
--- alleen service_role en postgres het recht terug - een gewone
--- ingelogde gebruiker mag deze opschoning dus nooit zelf aanroepen,
--- alleen de pg_cron-job (die als postgres draait) of directe
--- service-role-toegang.
+-- ingetrokken. Op Supabase is dit extra relevant: het platform zet zelf
+-- `alter default privileges`/grants op het `public`-schema die
+-- `authenticated`/`anon` standaard EXECUTE op nieuwe functies geven,
+-- bovenop wat PUBLIC al zou geven - `revoke ... from public` alleen is
+-- daardoor niet genoeg, want dat trekt enkel de PUBLIC-grant in en laat
+-- die aparte authenticated/anon-grants onaangeroerd. `revoke ... from
+-- public, anon, authenticated` hieronder trekt alle drie expliciet in;
+-- de `grant` daarna geeft alleen service_role en postgres het recht
+-- terug - een gewone ingelogde gebruiker mag deze opschoning dus nooit
+-- zelf aanroepen, alleen de pg_cron-job (die als postgres draait) of
+-- directe service-role-toegang.
 --
 -- BEFORE RUNNING THIS FILE:
 --   1. pg_cron (en pg_net, hier niet nodig maar meestal samen aangezet)
@@ -78,7 +83,7 @@ begin
 end;
 $$;
 
-revoke all on function public.cleanup_expired_data() from public;
+revoke all on function public.cleanup_expired_data() from public, anon, authenticated;
 grant execute on function public.cleanup_expired_data() to service_role, postgres;
 
 select cron.schedule(
