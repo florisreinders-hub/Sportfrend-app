@@ -293,7 +293,27 @@ export async function findMatchBetween(userAId: string, userBId: string): Promis
   return data?.id ?? null;
 }
 
+/**
+ * Privacyverklaring v4: "Vriend verwijderen" moet ook de chatafbeeldingen
+ * van dit match opruimen, niet alleen de rijen. Volgorde is bewust: de
+ * storage-opschoning MOET vóór de matches-delete gebeuren, niet erna -
+ * "Match participants can delete chat images" (0018_chat_images.sql) is
+ * zelf een RLS-policy die herverifieert dat de aanroeper deelnemer is van
+ * een BESTAAND match-rij; zodra die rij weg is, kan die check nooit meer
+ * slagen en blijven de bestanden voor altijd wees-bestanden.
+ *
+ * messages.match_id en trainings.match_id hebben beide al `on delete
+ * cascade` (0001_init.sql) - de matches-delete hieronder verwijdert die
+ * rijen dus al fysiek vanzelf, geen aparte delete nodig.
+ */
 export async function deleteMatch(matchId: string) {
+  const { data: files, error: listError } = await supabase.storage.from("chat-images").list(matchId);
+  if (listError) throw listError;
+  if (files && files.length > 0) {
+    const { error: removeError } = await supabase.storage.from("chat-images").remove(files.map((file) => `${matchId}/${file.name}`));
+    if (removeError) throw removeError;
+  }
+
   const { error } = await supabase.from("matches").delete().eq("id", matchId);
   if (error) throw error;
 }
@@ -1292,6 +1312,72 @@ export async function fetchOwnNotifications(userId: string): Promise<OwnNotifica
     .order("created_at", { ascending: false });
   if (error) throw error;
   return (data ?? []) as OwnNotification[];
+}
+
+export type OwnWithdrawalRequest = {
+  product: string;
+  store: string;
+  purchase_date: string | null;
+  purchase_date_unknown: boolean;
+  requested_at: string;
+  status: "requested" | "processed";
+  confirmation_sent_at: string | null;
+};
+
+/** RLS ("Users can view their own withdrawal requests", 0041_withdrawal_requests.sql) scoopt dit al tot user_id = auth.uid() - de .eq() hieronder is defense-in-depth, zelfde patroon als fetchOwnReports/fetchOwnBlocks hierboven. */
+export async function fetchOwnWithdrawalRequests(userId: string): Promise<OwnWithdrawalRequest[]> {
+  const { data, error } = await supabase
+    .from("withdrawal_requests")
+    .select("product, store, purchase_date, purchase_date_unknown, requested_at, status, confirmation_sent_at")
+    .eq("user_id", userId)
+    .order("requested_at", { ascending: false });
+  if (error) throw error;
+  return (data ?? []) as OwnWithdrawalRequest[];
+}
+
+export type OwnPurchaseConsent = { plan: string; consented_at: string; text_version: string };
+
+/** RLS ("Users can view their own purchase consents", 0042_purchase_consents.sql) scoopt dit al tot user_id = auth.uid(). */
+export async function fetchOwnPurchaseConsents(userId: string): Promise<OwnPurchaseConsent[]> {
+  const { data, error } = await supabase
+    .from("purchase_consents")
+    .select("plan, consented_at, text_version")
+    .eq("user_id", userId)
+    .order("consented_at", { ascending: false });
+  if (error) throw error;
+  return (data ?? []) as OwnPurchaseConsent[];
+}
+
+export type OwnModerationAction = {
+  report_id: string | null;
+  actie: ModerationActionType;
+  reden_categorie: string;
+  toelichting_feiten: string;
+  grondslag: string;
+  automatisch_beslist: boolean;
+  uitzondering_geen_motivering: boolean;
+  duur_omschrijving: string | null;
+  motivering_verstuurd_at: string | null;
+  created_at: string;
+};
+
+/**
+ * RLS ("Users can view their own moderation actions", 0043_moderation_actions.sql)
+ * scoopt dit al tot target_user_id = auth.uid() (de GETROFFEN gebruiker,
+ * niet de moderator). `beslist_door` (de identiteit van de moderator
+ * zelf) wordt hier met opzet NIET geselecteerd - dat is geen gegeven over
+ * de opvragende gebruiker, en hoort dus niet in diens eigen export.
+ */
+export async function fetchOwnModerationActions(userId: string): Promise<OwnModerationAction[]> {
+  const { data, error } = await supabase
+    .from("moderation_actions")
+    .select(
+      "report_id, actie, reden_categorie, toelichting_feiten, grondslag, automatisch_beslist, uitzondering_geen_motivering, duur_omschrijving, motivering_verstuurd_at, created_at"
+    )
+    .eq("target_user_id", userId)
+    .order("created_at", { ascending: false });
+  if (error) throw error;
+  return (data ?? []) as unknown as OwnModerationAction[];
 }
 
 // ─────────────────────────────────────────────────────────────────────────

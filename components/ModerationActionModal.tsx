@@ -201,10 +201,10 @@ export function ModerationActionModal({ visible, onClose, targetUserId, targetNa
                 {grondslagType === "voorwaarden" ? (
                   <Input
                     label="Artikelnummer"
-                    placeholder="Bijv. 9"
+                    placeholder="Bijv. 7.1"
                     value={artikelNummer}
                     onChangeText={setArtikelNummer}
-                    keyboardType="number-pad"
+                    keyboardType="decimal-pad"
                   />
                 ) : null}
 

@@ -66,7 +66,9 @@ export const MODERATION_ACTIE_OPTIONS: { value: ModerationActionType; label: str
 ).map((value) => ({ value, label: MODERATION_ACTIE_LABELS[value] }));
 
 export const MODERATION_GRONDSLAG_HINT =
-  "Op welke grondslag is dit gebaseerd? Kies 'Voorwaarden' en vul het artikelnummer in (bv. 9), of 'Wet' als het om een wettelijke verplichting gaat.";
+  "Op welke grondslag is dit gebaseerd? Kies 'Voorwaarden' en vul het artikelnummer in (de gedragsregels staan in " +
+  "artikel 7, bv. 7.1 - artikel 9 gaat over meldingen en moderatie zelf, niet over de regels waar iemand zich aan " +
+  "moet houden), of 'Wet' als het om een wettelijke verplichting gaat.";
 
 export const MODERATION_EXCEPTION_CHECKBOX_LABEL =
   "Geen motivering versturen (bijv. een lopend strafrechtelijk onderzoek)";

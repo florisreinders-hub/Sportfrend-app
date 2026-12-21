@@ -108,6 +108,23 @@ export default function EditProfileScreen({ navigation }: Props) {
 
       const { data: publicUrlData } = supabase.storage.from("profile-photos").getPublicUrl(path);
       setPhotoUrl(publicUrlData.publicUrl);
+
+      // Privacyverklaring v4: oude profielfoto's niet onnodig laten
+      // staan. Pas NU opruimen, niet vóór de upload hierboven - zo blijft
+      // er altijd een bruikbare foto staan, ook als de upload zelf was
+      // mislukt (dan was deze code nooit bereikt). Best-effort: de nieuwe
+      // foto staat al, dus een mislukte opruiming is geen reden om de
+      // gebruiker een foutmelding te tonen - alleen loggen.
+      const newFileName = path.split("/").pop();
+      supabase.storage
+        .from("profile-photos")
+        .list(session.user.id)
+        .then(({ data: existingFiles }) => {
+          const staleFiles = (existingFiles ?? []).filter((file) => file.name !== newFileName);
+          if (staleFiles.length === 0) return;
+          return supabase.storage.from("profile-photos").remove(staleFiles.map((file) => `${session.user.id}/${file.name}`));
+        })
+        .catch((e) => console.warn("[EditProfileScreen] Kon oude profielfoto('s) niet opruimen:", e));
     } catch (e) {
       Alert.alert("Upload mislukt", getDataErrorMessage(e));
     } finally {
