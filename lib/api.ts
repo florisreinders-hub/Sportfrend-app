@@ -52,6 +52,13 @@ export function getDataErrorMessage(error: unknown): string {
       case "42501":
       case "PGRST301":
         return "Je hebt geen toegang tot deze gegevens. Log opnieuw in en probeer het nogmaals.";
+      case "LC001":
+        // Eigen foutcode (geen standaard-Postgres-SQLSTATE), opgegooid
+        // door profiles' enforce_location_change_limit()-trigger
+        // (supabase/migrations/0046_location_privacy_and_retention.sql)
+        // zodra een gebruiker latitude/longitude voor de 6e keer in 24
+        // uur probeert te wijzigen.
+        return "Je kunt je locatie vandaag niet nog een keer wijzigen. Probeer het morgen opnieuw.";
       case "23514": {
         // check_violation - profiles_birthdate_min_age_check
         // (0015_profiles_min_age_check.sql) is the one a client can
