@@ -19,7 +19,17 @@ import { DEFAULT_FILTERS, DiscoverFilters } from "./FilterContext";
  * wrong - check the object's shape instead of its class.
  */
 export function getDataErrorMessage(error: unknown): string {
-  if (error) console.error("[Supabase data error]", error);
+  // Alleen code/message loggen, nooit het hele foutobject - `details`/
+  // `hint` kunnen letterlijke rijwaarden bevatten (bv. bij een
+  // constraint-violation), en dat mag niet in een Sentry-breadcrumb/
+  // console-log terechtkomen (zie lib/sentry.ts's beforeBreadcrumb, die
+  // console-breadcrumbs sowieso al weglaat - dit is de tweede laag).
+  if (error && typeof error === "object") {
+    const { code, message } = error as { code?: string; message?: string };
+    console.error("[Supabase data error]", { code, message });
+  } else if (error) {
+    console.error("[Supabase data error]", error);
+  }
   if (!error) return "Er is iets misgegaan. Probeer het opnieuw.";
 
   if (typeof error === "object" && ("code" in error || "message" in error)) {
