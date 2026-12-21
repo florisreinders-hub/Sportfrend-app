@@ -4,23 +4,30 @@ import {
   fetchMessages,
   fetchMyLocation,
   fetchOwnBlocks,
+  fetchOwnModerationActions,
   fetchOwnNotifications,
+  fetchOwnPurchaseConsents,
   fetchOwnReports,
   fetchOwnSupportRequests,
   fetchOwnSwipes,
   fetchOwnTrainings,
+  fetchOwnWithdrawalRequests,
   fetchPostsByAuthor,
   fetchSubscription,
   formatAvailabilityDays,
   Message,
   OwnBlock,
+  OwnModerationAction,
   OwnNotification,
+  OwnPurchaseConsent,
   OwnReport,
   OwnSwipe,
   OwnTraining,
+  OwnWithdrawalRequest,
   PROFILE_COLUMNS,
   Profile,
 } from "./api";
+import { MODERATION_ACTIE_LABELS } from "@/constants/moderationTexts";
 
 /**
  * "Mijn gegevens opvragen" (recht op inzage/dataportabiliteit, AVG) -
@@ -60,6 +67,9 @@ export type DataExportResult = {
   blocks: OwnBlock[];
   trainings: OwnTraining[];
   notifications: OwnNotification[];
+  withdrawalRequests: OwnWithdrawalRequest[];
+  purchaseConsents: OwnPurchaseConsent[];
+  moderationActions: OwnModerationAction[];
 };
 
 export async function fetchDataExport(userId: string): Promise<DataExportResult> {
@@ -76,6 +86,9 @@ export async function fetchDataExport(userId: string): Promise<DataExportResult>
     blocks,
     trainings,
     notifications,
+    withdrawalRequests,
+    purchaseConsents,
+    moderationActions,
   ] = await Promise.all([
     supabase.from("profiles").select(PROFILE_COLUMNS).eq("id", userId).maybeSingle(),
     supabase.from("profiles").select("terms_accepted_at").eq("id", userId).maybeSingle(),
@@ -89,6 +102,9 @@ export async function fetchDataExport(userId: string): Promise<DataExportResult>
     fetchOwnBlocks(userId),
     fetchOwnTrainings(userId),
     fetchOwnNotifications(userId),
+    fetchOwnWithdrawalRequests(userId),
+    fetchOwnPurchaseConsents(userId),
+    fetchOwnModerationActions(userId),
   ]);
   if (profileResult.error) throw profileResult.error;
   if (termsResult.error) throw termsResult.error;
@@ -115,6 +131,9 @@ export async function fetchDataExport(userId: string): Promise<DataExportResult>
     blocks,
     trainings,
     notifications,
+    withdrawalRequests,
+    purchaseConsents,
+    moderationActions,
   };
 }
 
@@ -258,6 +277,44 @@ export function formatDataExportText(data: DataExportResult, userId: string, use
   }
   data.notifications.forEach((n) => {
     lines.push(`- [${dateFmt(n.created_at)}] ${NOTIFICATION_TYPE_LABELS[n.type]} (gelezen: ${n.is_read ? "ja" : "nee"})`);
+  });
+  lines.push("");
+
+  lines.push(`=== HERROEPINGSVERZOEKEN (${data.withdrawalRequests.length}) ===`);
+  if (data.withdrawalRequests.length === 0) {
+    lines.push("Geen herroepingsverzoeken.");
+  }
+  data.withdrawalRequests.forEach((w) => {
+    const aankoopdatum = w.purchase_date_unknown || !w.purchase_date ? "onbekend" : dateFmt(w.purchase_date);
+    lines.push(
+      `- [${dateFmt(w.requested_at)}] ${w.product} via ${w.store}, aankoopdatum ${aankoopdatum} (status: ${w.status}, bevestigingsmail: ${w.confirmation_sent_at ? dateFmt(w.confirmation_sent_at) : "niet verstuurd"})`
+    );
+  });
+  lines.push("");
+
+  lines.push(`=== TOESTEMMINGEN DIRECTE START PREMIUM (${data.purchaseConsents.length}) ===`);
+  if (data.purchaseConsents.length === 0) {
+    lines.push("Geen vastgelegde toestemmingen.");
+  }
+  data.purchaseConsents.forEach((c) => {
+    lines.push(`- [${dateFmt(c.consented_at)}] Plan: ${c.plan} (teksversie: ${c.text_version})`);
+  });
+  lines.push("");
+
+  lines.push(`=== MODERATIEBESLISSINGEN OVER JOU (${data.moderationActions.length}) ===`);
+  if (data.moderationActions.length === 0) {
+    lines.push("Geen vastgelegde beslissingen.");
+  }
+  data.moderationActions.forEach((m) => {
+    const actieLabel = MODERATION_ACTIE_LABELS[m.actie] ?? m.actie;
+    lines.push(`- [${dateFmt(m.created_at)}] ${actieLabel} - reden: ${m.reden_categorie}`);
+    lines.push(`  Feiten en omstandigheden: ${m.toelichting_feiten}`);
+    lines.push(`  Grondslag: ${m.grondslag}`);
+    lines.push(`  Automatisch beslist: ${m.automatisch_beslist ? "ja" : "nee"}`);
+    if (m.duur_omschrijving) lines.push(`  Duur en reikwijdte: ${m.duur_omschrijving}`);
+    lines.push(
+      `  Motivering: ${m.uitzondering_geen_motivering ? "niet verstuurd (uitzondering)" : m.motivering_verstuurd_at ? `verstuurd op ${dateFmt(m.motivering_verstuurd_at)}` : "nog niet verstuurd"}`
+    );
   });
 
   return lines.join("\n");

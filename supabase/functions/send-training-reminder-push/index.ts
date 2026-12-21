@@ -4,6 +4,13 @@
 // inserted" event for "a training starts in 2 hours", so this is polled
 // instead of triggered by a database webhook trigger.
 //
+// Privacyverklaring v4: pushmeldingen zijn neutraal - geen sport en geen
+// locatie van de training verlaat Supabase richting Expo's push-API
+// (`exp.host`). Title/body zijn daarom vaste, inhoudsloze strings; alleen
+// `data.matchId`/`data.trainingId` (geen persoonsgegeven op zich, puur
+// een id) blijven staan zodat een tik op de melding nog naar de juiste
+// chat/training kan navigeren.
+//
 // Deploy with the Supabase CLI (--no-verify-jwt: this is called by pg_cron
 // via pg_net, not by a signed-in user, so there's no user JWT to verify -
 // verifyWebhookSecret() in _shared/push.ts is the actual access control
@@ -44,8 +51,6 @@ Deno.serve(async (req) => {
     for (const t of due as {
       id: string;
       match_id: string;
-      sport: string | null;
-      location: string | null;
       user_a_id: string;
       user_b_id: string;
     }[]) {
@@ -55,9 +60,7 @@ Deno.serve(async (req) => {
         messages.push({
           to: recipient.expo_push_token,
           title: "Training over 2 uur",
-          body: t.sport
-            ? `${t.sport}${t.location ? ` bij ${t.location}` : ""} - tijd om je klaar te maken!`
-            : "Tijd om je klaar te maken voor je training!",
+          body: "Je training begint over 2 uur.",
           data: { type: "training_reminder", matchId: t.match_id, trainingId: t.id },
         });
       }

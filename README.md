@@ -10,16 +10,16 @@ beschikbaar.
 - **Onboarding**: inloggen, registreren (2 stappen), wachtwoord vergeten, locatie instellen
 - **Ontdekken**: swipe-kaarten om sportmaatjes te vinden (Skip / Connect), met match-scherm en een dagelijkse aanbevelingslimiet per abonnement (zie "Dagelijkse aanbevelingslimiet" hieronder)
 - **Connecties**: overzicht van je matches
-- **Filter**: leeftijd, afstand, sport, niveau, beschikbaarheid - leeftijd
-  en niveau zijn alleen bruikbaar voor Premium/Elite, de afstand is voor
-  Basis begrensd op 50km (zie "Welke Ontdekken-filters een abonnement mag
-  gebruiken" hieronder), en beschikbaarheid ("Slimme beschikbaarheids
-  match") is exclusief voor Elite (zie "Slimme beschikbaarheids match
-  (Elite-only)" hieronder)
+- **Filter**: leeftijd, afstand, sport, niveau, beschikbaarheid - sport en
+  niveau zijn voor elk abonnement bruikbaar, leeftijd en afstand tot
+  150km zijn Premium-only (Basis blijft begrensd op 50km, zie "Welke
+  Ontdekken-filters een abonnement mag gebruiken" hieronder), en
+  beschikbaarheid ("Slimme beschikbaarheids match") is Premium-only (zie
+  "Slimme beschikbaarheids match" hieronder)
 - **Profielen**: sporters bekijken, je eigen profiel bekijken en bewerken
-- **Berichten**: community-feed ("Bericht plaatsen", alleen zichtbaar voor de auteur zelf en diens matches, en alleen bruikbaar voor Premium/Elite - zie "Prikbord" hieronder) en realtime 1-op-1 chat, inclusief het versturen van foto's, een "Plan een training"-knop (Elite-only - zie "Trainings & Buddy Planner" hieronder) en een dagelijkse berichtenlimiet per abonnement (zie "Dagelijkse berichtenlimiet" hieronder)
+- **Berichten**: community-feed ("Bericht plaatsen", alleen zichtbaar voor de auteur zelf en diens matches, en alleen bruikbaar voor Premium - zie "Prikbord" hieronder) en realtime 1-op-1 chat, inclusief het versturen van foto's, een "Plan een training"-knop (Premium-only - zie "Trainings & Buddy Planner" hieronder) en een dagelijkse berichtenlimiet per abonnement (zie "Dagelijkse berichtenlimiet" hieronder)
 - **Instellingen**: account, voorkeuren, e-mail wijzigen, "Mijn trainingen" (zie "Trainings & Buddy Planner" hieronder)
-- **Premium & Elite**: Basis (gratis), Premium (€4,99/mnd), Elite (€9,99/mnd) + betaalscherm
+- **Abonnementen**: Basis (gratis) en Premium (prijs via RevenueCat, zie "RevenueCat" hieronder) + betaalscherm. `'elite'` is sinds `0040_basis_premium_plan_simplification.sql` een legacy-waarde (bestaande rijen blijven werken, niet meer apart aankoopbaar/nodig)
 - **Ondersteuning**: Helpdesk, veelgestelde vragen, klantenservice
 
 Een herbruikbare `BottomNav` (Profiel, Home, Filter, Menu) staat op alle
@@ -141,7 +141,9 @@ hoofdschermen, exact zoals in het Figma-ontwerp.
   zie 0018)
 - `posts` / `post_likes` — de "Bericht plaatsen" community-feed, alleen
   zichtbaar voor de auteur en diens matches (RLS, zie 0017)
-- `subscriptions` — Basis / Premium / Elite abonnement per gebruiker
+- `subscriptions` — Basis / Premium abonnement per gebruiker (`'elite'`
+  is sinds `0040_basis_premium_plan_simplification.sql` een legacy-waarde
+  voor bestaande rijen, niet meer apart aankoopbaar)
 - `support_requests` — ingediende Klantenservice-berichten (back-up/overzicht,
   zie ook de "Klantenservice-e-mail"-sectie hieronder)
 - `reports` / `blocks` — moderatie: rapportages en blokkades tussen gebruikers
@@ -388,10 +390,15 @@ gegarandeerd gedrag, geen aanname) in plaats van visueel bevestigd.
 ## Dagelijkse aanbevelingslimiet (Ontdekken)
 
 De Pricing-tabel belooft per abonnement een ander aantal dagelijkse
-aanbevelingen (Basis 5/dag, Premium 15/dag, Elite onbeperkt) - tot
-migratie `0019_discover_daily_limit.sql` was dat puur tekst op het
+aanbevelingen (destijds Basis 5/dag, Premium 15/dag, Elite onbeperkt) -
+tot migratie `0019_discover_daily_limit.sql` was dat puur tekst op het
 betaalscherm: `discover_profiles()` gaf altijd dezelfde resultaten terug,
 ongeacht `subscriptions.plan`.
+
+**Bijgewerkt door `0040_basis_premium_plan_simplification.sql`**: de
+aantallen zijn sindsdien **Basis 10/dag, Premium (en het legacy-plan
+'elite') onbeperkt** - `discover_plan_daily_limit()` hieronder is de
+actuele bron van waarheid, niet de aantallen in deze alinea.
 
 Nu wordt dit server-side afgedwongen, in `discover_profiles()` zelf (dus
 niet te omzeilen met een hand-gebouwde API-aanroep die de client
@@ -480,14 +487,20 @@ where proname = 'discover_profiles' and pronamespace = 'public'::regnamespace;
 -- verwacht: true
 ```
 
-## Slimme beschikbaarheids match (Elite-only)
+## Slimme beschikbaarheids match
 
 Zelfde soort belofte als hierboven, maar dan voor de Pricing-regel
-"Slimme beschikbaarheids match" die alleen bij Elite staat. Migratie
-`0023_discover_profiles_availability_filter.sql` voegt op het
+"Slimme beschikbaarheids match" die destijds alleen bij Elite stond.
+Migratie `0023_discover_profiles_availability_filter.sql` voegt op het
 Filter-scherm een nieuwe "Beschikbaarheid"-filter toe (dagen van de
 week, gebruikmakend van het bestaande `profiles.availability_days`-veld)
-en dwingt af dat die alleen werkt voor een actief Elite-account:
+en dwong destijds af dat die alleen werkte voor een actief Elite-account
+(zie de bullets hieronder, nog als historische beschrijving van `0023`
+zelf). **Bijgewerkt door `0040_basis_premium_plan_simplification.sql`**:
+dit filter is sindsdien Premium(+legacy Elite)-only, niet meer
+Elite-only - een actief Premium-abonnement geeft nu dezelfde toegang als
+hieronder voor "Elite" beschreven staat, inclusief in `FilterScreen.tsx`
+zelf.
 
 - Een Elite-gebruiker kan op het Filter-scherm een of meerdere dagen
   selecteren. Ontdekken toont dan alleen nog kandidaten van wie
@@ -871,13 +884,103 @@ supabase functions deploy delete-account
 (geen `--no-verify-jwt` hier, in tegenstelling tot de pushmeldingen-functies -
 zie hierboven waarom.)
 
+## Opschonen van bestanden (profielfoto's & chatafbeeldingen)
+
+Naast de volledige opruiming bij accountverwijdering hierboven, ruimt de
+app ook op twee kleinere momenten storage-bestanden op die anders voor
+altijd zouden blijven staan:
+
+- **Nieuwe profielfoto uploaden** (`EditProfileScreen.tsx`'s
+  `onPickPhoto()`): ná een geslaagde upload + `setPhotoUrl(...)` worden de
+  overige bestanden in `profile-photos/{user_id}/` (alles behalve het
+  net geüploade bestand) verwijderd - best-effort, niet awaited/blokkerend
+  en zonder foutmelding aan de gebruiker (de nieuwe foto staat al goed), met
+  alleen een `console.warn` als het opruimen zelf mislukt.
+- **"Vriend verwijderen"** (`deleteMatch()` in `lib/api.ts`, aangeroepen
+  vanuit `SporterProfileScreen.tsx`): vóórdat de `matches`-rij verwijderd
+  wordt, worden eerst alle chatafbeeldingen van die match in de
+  `chat-images`-bucket verwijderd. **De volgorde is hier bewust en
+  belangrijk**: de "Match participants can delete chat images"
+  DELETE-policy op `storage.objects` (zie
+  `0018_chat_images.sql`) controleert bij elke verwijdering opnieuw of de
+  match nog bestaat en de aanroeper er deel van is - wordt de match eerst
+  verwijderd, dan kan die policy nooit meer slagen en blijven de
+  afbeeldingen van die match permanent wees in de bucket staan, zonder dat
+  iemand ze later nog legitiem kan opruimen.
+- De berichten (`messages`) en trainingen (`trainings`) van een match
+  werden hierbij gecontroleerd en blijken al sinds `0001_init.sql` een
+  `on delete cascade`-foreign key naar `matches(id)` te hebben - die rijen
+  worden dus al fysiek verwijderd zodra de match verwijderd wordt, zonder
+  dat daar iets voor hoefde te veranderen. `DATA_INVENTORY.md` beschreef
+  dit voorheen onterecht als "blijft fysiek bestaan" - dat is nu
+  gecorrigeerd.
+
+Geen migratie of Edge Function-deploy nodig voor dit punt - het zit
+volledig in de bestaande client-code (`lib/api.ts`,
+`EditProfileScreen.tsx`).
+
+## Opschoontaak verlopen gegevens (migratie 0045, pg_cron)
+
+`supabase/migrations/0045_cleanup_expired_data.sql` voegt een
+`security definer`-functie `public.cleanup_expired_data()` toe die
+dagelijks om 03:00 draait via `cron.schedule()` - pg_cron (en pg_net)
+staan al aan sinds `0025_training_reminder_cron.sql`, dus er is geen
+nieuwe extensie nodig. Anders dan `0025` roept de cron-job hier geen Edge
+Function via `pg_net`/HTTP aan: `cleanup_expired_data()` is pure SQL, dus
+`cron.schedule()` voert 'm rechtstreeks uit.
+
+De functie verwijdert:
+
+- `moderation_actions`, `reports` en `flagged_content` ouder dan 24
+  maanden (op `created_at` - geen van deze tabellen modelleert een
+  "afsluiting"/"resolved_at"-moment, dus `created_at` is het enige
+  betrouwbare tijdstip om een bewaartermijn op te baseren).
+- `discover_daily_views` ouder dan 7 dagen (gecontroleerd dat de
+  dagelijkse aanbevelingslimiet, zie "Dagelijkse aanbevelingslimiet"
+  hierboven, altijd alleen met `view_date = current_date` queryt - een
+  rij van gisteren of eerder heeft dus al geen enkele functionele rol
+  meer, 7 dagen geeft alleen wat marge).
+
+**Bewust niet opgenomen**: `purchase_consents` en `withdrawal_requests` -
+voor deze twee is nog geen bewaartermijn vastgesteld (zie de `TODO` in de
+migratie zelf). Deze blijven dus onbeperkt bewaard totdat dat alsnog
+besloten is.
+
+Alleen `service_role` en `postgres` mogen de functie aanroepen (`revoke
+all ... from public` + expliciete `grant ... to service_role, postgres`) -
+`authenticated`/`anon` kunnen 'm niet aanroepen.
+
+**Uitvoeren**: draai de migratie eenmalig in de Supabase **SQL Editor**
+(geen Edge Function om te deployen voor dit punt). Controleer daarna:
+
+```sql
+select jobname, schedule, active from cron.job where jobname = 'cleanup-expired-data';
+-- verwacht: schedule = '0 3 * * *', active = true
+```
+
+**Getest**: de functielogica en de rechten (`authenticated`/`anon` geen
+toegang, `service_role`/`postgres` wel) zijn lokaal tegen een losse
+Postgres 16-database geverifieerd - met rijen op 25/23 maanden en 8/6
+dagen oud gezaaid is bevestigd dat precies de verwachte rijen verwijderd
+worden, en dat `purchase_consents`/`withdrawal_requests` (ook gezaaid op
+25 maanden oud) nooit worden aangeraakt. De `cron.schedule()`-aanroep zelf
+kon in deze sandbox **niet** uitgevoerd worden: het installeren van
+`pg_cron` via apt lukte, maar het laden van de extensie
+(`shared_preload_libraries = 'pg_cron'`) liet Postgres crashen met
+`undefined symbol: heap_datum_check` (een ABI-mismatch tussen dat
+pakket en de geïnstalleerde serverversie) - dit is dus alleen tegen
+Supabase's eigen, echte pg_cron te testen, niet in deze sandbox.
+
 ## Mijn gegevens opvragen (recht op inzage/dataportabiliteit)
 
 "Mijn gegevens opvragen" (Instellingen → Account) toont een volledig
 overzicht van alle gegevens die aan het account gekoppeld zijn - profiel,
 matches + berichten, posts, swipes, abonnement, klantenservice-aanvragen,
-ingediende rapportages en blokkades (zie ook `DATA_INVENTORY.md` voor de
-volledige achterliggende inventarisatie). Het overzicht wordt volledig
+ingediende rapportages en blokkades, **herroepingsverzoeken**,
+**toestemmingen directe start Premium** en **moderatiebeslissingen over
+jou** (de laatste zonder `beslist_door`, zie `DATA_INVENTORY.md`) (zie ook
+`DATA_INVENTORY.md` voor de volledige achterliggende inventarisatie). Het
+overzicht wordt volledig
 client-side samengesteld (`lib/dataExport.ts`) met dezelfde RLS-beperkte
 queries die de rest van de app al gebruikt om een gebruiker zijn eigen
 rijen te laten lezen - er is geen service-role toegang voor nodig, RLS
@@ -1006,6 +1109,17 @@ rij een Edge Function aan (`send-message-push` / `send-match-push`) die de
 Expo Push API aanroept. Beide functies respecteren de
 "Pushmeldingen"-schakelaar in Instellingen (`profiles.push_notifications_enabled`)
 - staat die uit, dan wordt er voor die gebruiker niets verstuurd.
+
+**Pushmeldingen zijn inhoudelijk neutraal (privacyverklaring v4)**: Expo's
+Push API is een derde partij, dus de melding zelf bevat geen berichttekst,
+naam of sport/locatie meer - alleen een vaste tekst per type ("Nieuw
+bericht"/"Je hebt een nieuw bericht.", "Nieuwe connectie!"/"Je hebt een
+nieuwe match.", "Training over 2 uur"/"Je training begint over 2 uur."),
+zie `send-message-push`, `send-match-push` en
+`send-training-reminder-push`. De `data`-velden (`type`, `matchId`, bij
+een training ook `trainingId`) blijven wél meegestuurd - die gaan niet in
+de zichtbare melding, maar laten de app bij een tik erop nog steeds naar
+de juiste chat/match navigeren.
 
 **Status in productie (ontbrekende kolom)**: `profiles.expo_push_token`
 staat op dit moment **niet** op de live database - bevestigd tijdens het
@@ -1139,10 +1253,14 @@ het vorige account. `npx tsc --noEmit` is schoon en een
 Android-bundle-export bevat alle nieuwe logregels. Niet interactief
 getest op een toestel/simulator (niet beschikbaar in deze sandbox).
 
-## Trainings & Buddy Planner (Elite-only)
+## Trainings & Buddy Planner
 
-Pricing-tabel: Elite heeft als enige "Slimme trainingsplanner". Een Elite-
-gebruiker kan vanuit een chat (naast het berichtenveld, via de knop met het
+Destijds Elite-only ("Slimme trainingsplanner" in de Pricing-tabel) -
+**sinds `0040_basis_premium_plan_simplification.sql` Premium(+legacy
+Elite)-only**: een actief Premium-abonnement geeft nu dezelfde toegang
+als hieronder voor "Elite" beschreven staat (`has_elite_access()` geeft
+sindsdien ook `true` voor Premium). Een gebruiker met zo'n abonnement
+kan vanuit een chat (naast het berichtenveld, via de knop met het
 kalender-icoon) een concreet trainingsvoorstel doen aan zijn/haar match -
 datum, tijd, sport (voorgevuld met de gedeelde sport, zie `fetchSharedSport()`
 in `lib/api.ts`), en optioneel locatie/opmerking. Dat voorstel verschijnt in
@@ -1330,7 +1448,21 @@ getest worden. Dit moet jij zelf doen:
    secret `RESEND_FROM_EMAIL` (bijv. `Sportfrend <support@sportfrend.app>`)
    voor een eigen afzenderadres.
 
-## RevenueCat (Premium/Elite-abonnementen)
+## RevenueCat (Premium-abonnement)
+
+**Bijgewerkt door `0040_basis_premium_plan_simplification.sql`**: er is
+nog maar **één** betaald plan, Premium - het aparte, duurdere "Elite"-plan
+waar deze sectie oorspronkelijk over gaat, heeft nooit een live
+RevenueCat-entitlement/offering gehad (zie `lib/purchases.ts`'s
+moduledoc) en is in Premium opgegaan (`has_elite_access()` geeft sindsdien
+ook `true` voor een actief Premium-abonnement, zie de "Welke
+Ontdekken-filters een abonnement mag gebruiken"-sectie hierboven voor hoe
+`subscriptions.plan` in de database gebruikt wordt; `'elite'` blijft als
+legacy-waarde toegestaan voor bestaande rijen). De rest van deze sectie -
+de dashboard-stappen, architectuurkeuzes en testresultaten hieronder - is
+bijgewerkt naar dat ene plan; waar ooit "acht producten"/"twee Offerings"/
+"twee entitlements" stond voor Premium+Elite samen, is dat nu vier
+producten/één Offering/één entitlement voor Premium alleen.
 
 Echte RevenueCat-integratie (`react-native-purchases` +
 `react-native-purchases-ui`) - de eerdere sandbox-modus
@@ -1342,26 +1474,19 @@ hierboven).
 
 **Wat er nu staat:**
 
-- Twee entitlements, `premium` en `elite` (matcht dit project se
-  bestaande drie-lagen-abonnement: Basis/Premium/Elite blijft ongewijzigd
-  - zie de "Welke Ontdekken-filters een abonnement mag gebruiken"-sectie
-  hierboven voor hoe `subscriptions.plan` overal in de database gebruikt
-  wordt).
-- Vier producten (maandelijks + jaarlijks per plan), zie
+- Eén entitlement, `premium` (zie `REVENUECAT_ENTITLEMENTS` in
+  `lib/purchases.ts`).
+- Vier producten (maandelijks + jaarlijks, iOS + Android), zie
   `REVENUECAT_PRODUCT_IDS` in `lib/purchases.ts`:
   - Premium maandelijks — `sportfrend_premium_monthly` (iOS) /
     `sportfrend:premium-monthly` (Android)
   - Premium jaarlijks — `sportfrend_premium_yearly` (iOS) /
     `sportfrend:premium-yearly` (Android)
-  - Elite maandelijks — `sportfrend_elite_monthly` (iOS) /
-    `sportfrend:elite-monthly` (Android)
-  - Elite jaarlijks — `sportfrend_elite_yearly` (iOS) /
-    `sportfrend:elite-yearly` (Android)
-- Twee Offerings in RevenueCat, geïdentificeerd als `premium` en `elite`
-  (`REVENUECAT_OFFERING_IDS`), elk met een maandelijks en een jaarlijks
+- Eén Offering in RevenueCat, geïdentificeerd als `premium`
+  (`REVENUECAT_OFFERING_IDS`), met een maandelijks en een jaarlijks
   package. `PricingScreen.tsx`'s "Kies"-knop op de Premium-kaart
-  presenteert de `premium`-offering, de Elite-kaart de `elite`-offering -
-  via RevenueCat's eigen, kant-en-klare **Paywall**
+  presenteert deze offering - via RevenueCat's eigen, kant-en-klare
+  **Paywall**
   (`RevenueCatUI.presentPaywall({ offering })`,
   `presentPaywallForPlan()` in `lib/purchases.ts`). Die paywall regelt
   zelf package-selectie, de native store-aankoopdialoog,
@@ -1439,14 +1564,13 @@ uitsluitend wat via de webhook binnenkomt.
 2. Voeg een iOS-app en een Android-app toe aan dat project (App Store
    Connect-bundle-ID `com.sportfrend.app` / Google Play-pakketnaam
    `com.sportfrend.app`, zie `app.config.js`).
-3. Maak in **App Store Connect** en **Google Play Console** de acht
+3. Maak in **App Store Connect** en **Google Play Console** de vier
    producten hierboven aan (auto-renewable/abonnement, maandelijks +
-   jaarlijks per plan).
-4. Koppel die producten in RevenueCat aan de entitlements `premium` en
-   `elite`.
-5. Maak twee Offerings, `premium` en `elite`, elk met een `$rc_monthly`-
-   en `$rc_annual`-package die naar het bijbehorende product wijst.
-6. Ontwerp voor beide Offerings een **Paywall** (Paywalls-tab in het
+   jaarlijks).
+4. Koppel die producten in RevenueCat aan de entitlement `premium`.
+5. Maak één Offering, `premium`, met een `$rc_monthly`- en een
+   `$rc_annual`-package die naar het bijbehorende product wijst.
+6. Ontwerp voor die Offering een **Paywall** (Paywalls-tab in het
    dashboard - geen code nodig, RevenueCatUI rendert 'm native).
 7. Zet **Customer Center** aan (Customer Center-tab) en configureer welke
    management-opties (opzeggen, plan wijzigen, ...) beschikbaar zijn.
@@ -1493,7 +1617,7 @@ niets om te testen).
 **Getest**: `npx tsc --noEmit` schoon (tegen de daadwerkelijk
 geïnstalleerde SDK's eigen TypeScript-definities, niet alleen aannames);
 `expo export` bundelt zonder fouten en de bundel bevat de nieuwe
-paywall-/customer-center-aanroepen en alle acht product-ID's. De
+paywall-/customer-center-aanroepen en alle vier product-ID's. De
 `0031_subscriptions_webhook_only.sql`-migratie is lokaal getest (los
 Postgres-schema): vóór de migratie kon een ingelogde gebruiker zichzelf
 via een directe UPDATE naar `plan = 'elite'` zetten (de kwetsbaarheid
