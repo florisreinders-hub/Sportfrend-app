@@ -919,7 +919,17 @@ Geen migratie of Edge Function-deploy nodig voor dit punt - het zit
 volledig in de bestaande client-code (`lib/api.ts`,
 `EditProfileScreen.tsx`).
 
-## Opschoontaak verlopen gegevens (migratie 0045, pg_cron)
+## Opschoontaak verlopen gegevens (migraties 0045/0046, pg_cron)
+
+**Bijgewerkt door `0046_location_privacy_and_retention.sql`**: drie
+nieuwe regels toegevoegd aan de functie hieronder - `swipes` ouder dan 12
+maanden, `notifications` ouder dan 90 dagen, `support_requests` ouder dan
+24 maanden - via `create or replace function` op dezelfde functienaam/
+signatuur, dus de bestaande dagelijkse cron-job ('cleanup-expired-data',
+03:00, hieronder) blijft vanzelf werken zonder dat `cron.schedule()`
+opnieuw aangeroepen hoeft te worden. Zie "Afstand afronden +
+locatiewijzigingen beperken" hierboven voor waarom de `swipes`-regel pas
+veilig is dankzij een gelijktijdige fix in `discover_profiles()`.
 
 `supabase/migrations/0045_cleanup_expired_data.sql` voegt een
 `security definer`-functie `public.cleanup_expired_data()` toe die
@@ -940,6 +950,8 @@ De functie verwijdert:
   hierboven, altijd alleen met `view_date = current_date` queryt - een
   rij van gisteren of eerder heeft dus al geen enkele functionele rol
   meer, 7 dagen geeft alleen wat marge).
+- Sinds `0046`: `swipes` ouder dan 12 maanden, `notifications` ouder dan
+  90 dagen, `support_requests` ouder dan 24 maanden.
 
 **Bewust niet opgenomen**: `purchase_consents` en `withdrawal_requests` -
 voor deze twee is nog geen bewaartermijn vastgesteld (zie de `TODO` in de
@@ -1096,6 +1108,106 @@ interactief getest op een toestel/simulator (niet beschikbaar in deze
 sandbox) - met name het GPS-toestemmingsdialoog zelf (de
 `Location.requestForegroundPermissionsAsync()`-aanroep) kan alleen op een
 echt toestel/simulator getest worden.
+
+## Afstand afronden + locatiewijzigingen beperken (DPIA-locatie, migratie 0046)
+
+De DPIA voor locatie wees op een trilateratie-risico dat de bescherming
+hierboven niet dekte: `distance_km` kwam als onafgeronde `double
+precision` terug, en een gebruiker kan zijn eigen locatie vrij
+verplaatsen (handmatig, via LocationSetupScreen) - door zijn eigen
+"locatie" een paar keer te verzetten en telkens de exacte afstand tot
+hetzelfde profiel op te vragen, kan iemand met drie of meer metingen de
+coördinaten van dat profiel berekenen (drie cirkels met de gerapporteerde
+straal, vanaf drie bekende eigen punten, snijden elkaar in één punt).
+`supabase/migrations/0046_location_privacy_and_retention.sql` sluit dit:
+
+- **`distance_km` wordt naar boven afgerond op hele kilometers (minimaal
+  1, NULL blijft NULL)** vóórdat het afstandsfilter (`<= p_distance_km`)
+  en de sortering ernaar kijken - het filter onthult dus nooit meer
+  precisie dan het getal zelf.
+- **Nagelopen waar afstand wordt getoond in de app**: nergens. Geen enkel
+  scherm/component rendert `profile.distance_km` - `SwipeCard.tsx` toont
+  alleen naam/leeftijd/sport/stad/niveau, en `distanceKm` in
+  `FilterScreen.tsx`/`lib/FilterContext.tsx` is de door de gebruiker zelf
+  gekozen filter-straal, geen per-profiel afstand. Er is dus geen
+  UI-wijziging ("toon ca. X km") in deze migratie - puur omdat er nergens
+  is om dat te tonen. De serverside afronding blijft wel een onafhankelijke
+  verdedigingslaag (een toekomstige UI-wijziging, of een los geschreven
+  client die `discover_profiles()` rechtstreeks aanroept, krijgt nooit
+  meer dan hele kilometers). Ook gecontroleerd dat geen andere RPC/view
+  een afstand berekent - `discover_profiles()` is de enige plek.
+- **Maximaal 5 wijzigingen van latitude/longitude per 24 uur per
+  gebruiker**, afgedwongen door een `BEFORE UPDATE`-trigger
+  (`enforce_location_change_limit()`) op `profiles` - niet in de app, die
+  is triviaal te omzeilen (een hand-gebouwde API-aanroep zou de check in
+  `LocationSetupScreen.tsx` gewoon overslaan). Bewaart zo min mogelijk
+  extra gegevens: twee kolommen op `profiles` zelf
+  (`location_change_count`, `location_change_window_started_at`) - een
+  teller + het tijdstip waarop het huidige 24-uursvenster begon, **geen
+  locatiegeschiedenis**. De trigger gaat alleen af bij een
+  `WHEN`-voorwaarde die een daadwerkelijke wijziging van latitude/
+  longitude vereist (`new.latitude is distinct from old.latitude or
+  new.longitude is distinct from old.longitude`) - een update die alleen
+  bv. de bio wijzigt, raakt de teller dus niet aan. De allereerste keer
+  instellen (`OLD.latitude`/`longitude` allebei NULL, zoals bij
+  registratie of de eerste "Locatie wijzigen") telt niet mee. Bij
+  overschrijding gooit de trigger een fout met een eigen foutcode
+  (`LC001`, geen bestaande Postgres-SQLSTATE) - `lib/api.ts`'s
+  `getDataErrorMessage()` vertaalt die naar "Je kunt je locatie vandaag
+  niet nog een keer wijzigen. Probeer het morgen opnieuw.", op dezelfde
+  manier als de bestaande `23514`-afhandeling daar. Geen
+  `security definer` nodig (de trigger leest/schrijft uitsluitend OLD/NEW
+  van de rij die toch al ge-UPDATE't wordt) - zelfde patroon als het
+  bestaande `set_updated_at()` (`0001_init.sql`).
+- **`latitude`/`longitude` blijven onveranderd onleesbaar** voor
+  `anon`/`authenticated` (0014, hierboven) - deze migratie raakt die
+  kolomrechten niet aan, en de zelfcontrole onderaan bevestigt dat
+  expliciet.
+- **Bijgevonden en meteen gefixt, niet alleen gemeld**: `discover_profiles()`
+  sloot een al bestaande match tot nu toe alleen *impliciet* uit, via de
+  bestaande "nooit al geswiped"-voorwaarde (een match kan niet bestaan
+  zonder dat beide partijen al op elkaar geswiped hebben). Dat was tot nu
+  toe voldoende, maar zou een echt gat worden zodra oude `swipes`-rijen
+  opgeruimd gaan worden (zie de opschoontaak hieronder): een allang
+  bestaande match waarvan de onderliggende swipe-rijen inmiddels
+  verwijderd zijn, zou zonder verdere aanpassing weer in iemands
+  Ontdekken-stapel kunnen verschijnen. Beide plekken in
+  `discover_profiles()` die kandidaten filteren (de dagelijkse-quotum-
+  subquery én de uiteindelijke kandidatenlijst) sluiten een bestaande
+  match sindsdien ook **rechtstreeks** op `matches` uit, in hetzelfde
+  `(user_a_id/user_b_id)`-patroon dat de rest van de codebase al overal
+  gebruikt - dit maakt de swipes-opschoning hieronder pas veilig.
+
+Draai `0046_location_privacy_and_retention.sql` op je bestaande database.
+De migratie bevat zijn eigen verificatiequeries en een uitgebreide
+zelfcontrole (`do $$ ... end $$`) die o.a. controleert dat de afronding en
+de matches-uitsluiting aanwezig zijn, dat de trigger/kolommen bestaan, en
+dat `anon`/`authenticated` nog steeds geen SELECT op latitude/longitude
+hebben. Geen Edge Function of secret nodig, alleen deze migratie.
+
+**Getest**: lokaal tegen een los Postgres 16-schema (stub-tabellen voor
+`profiles`/`matches`/`swipes`/`blocks`/`subscriptions`/
+`discover_daily_views`, met dezelfde kolomrechten als productie). Bevestigd
+met echte data: een kandidaat 1km verderop komt terug als `distance_km =
+1` (niet een decimaal getal); een kandidaat die al een match is (zonder
+enige swipe-rij ertussen, om de situatie ná swipes-opschoning te
+simuleren) verschijnt niet meer in `discover_profiles()`; een geblokkeerd
+profiel blijft uitgesloten. Voor de locatielimiet: de allereerste
+locatie-insert telt niet mee, 5 echte latitude/longitude-wijzigingen
+achter elkaar lukken allemaal, de 6e binnen hetzelfde venster faalt met
+SQLSTATE `LC001`, een update die latitude/longitude niet aanraakt (bv.
+alleen `bio`) verandert de teller niet, en na het kunstmatig
+terugzetten van `location_change_window_started_at` naar >24 uur geleden
+("de volgende dag") lukt een nieuwe wijziging weer en reset de teller
+naar 1. De migratie is twee keer achter elkaar gedraaid zonder fouten
+(idempotentie). De zelfcontrole aan het einde van de migratie zelf is ook
+bevestigd te slagen. `npx tsc --noEmit` is schoon. **Niet getest**: de
+daadwerkelijke pg_cron-uitvoering van de nieuwe `cleanup_expired_data()`-
+regels (zelfde, al eerder gemelde sandboxbeperking als bij
+`0045_cleanup_expired_data.sql` - `pg_cron` kan hier niet geladen worden)
+en het triggergedrag tegen de echte productiedatabase (alleen tegen een
+lokale nabouw, niet tegen Supabase zelf, waar geen netwerktoegang is
+vanuit deze sandbox).
 
 ## Pushmeldingen (Expo Notifications)
 
