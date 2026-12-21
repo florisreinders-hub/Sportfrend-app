@@ -1,4 +1,5 @@
 import * as Sentry from "@sentry/react-native";
+import type { Breadcrumb, ErrorEvent } from "@sentry/react-native";
 import Constants from "expo-constants";
 import * as Updates from "expo-updates";
 
@@ -15,6 +16,91 @@ import * as Updates from "expo-updates";
 const dsn = (Constants.expoConfig?.extra?.sentryDsn as string | undefined) || "";
 
 export const isSentryConfigured = Boolean(dsn);
+
+// ───────────────────────────────────────────────────────────────────────
+// Privacygevoelige gegevens weren uit crashrapporten - de privacyverklaring
+// belooft dat er geen gebruikers-ID of e-mailadres aan een foutmelding
+// gekoppeld wordt. `sendDefaultPii: false` hieronder al weert IP-adres/
+// cookies op SDK-niveau, maar twee dingen moeten nog apart afgevangen
+// worden: (1) breadcrumbs - Sentry bewaart console.log/warn/error-
+// aanroepen én fetch/xhr-requests standaard als breadcrumbs, en Supabase-
+// requests bevatten user/match-id's in de querystring (PostgREST-filters,
+// bv. `?id=eq.<uuid>`) of in het pad zelf (een storage-pad als
+// `profile-photos/<user_id>/foo.jpg`); (2) events - voor de zekerheid ook
+// op het volledige event, niet alleen op de breadcrumbs.
+// ───────────────────────────────────────────────────────────────────────
+
+const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
+const EMAIL_RE = /[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/gi;
+const REDACTED = "[verwijderd]";
+
+/**
+ * Reduceert een request-URL tot host + pad: de querystring wordt volledig
+ * weggegooid (daar zitten PostgREST-filters als `id=eq.<uuid>` in) en elk
+ * UUID-vormig padsegment - of -substring, voor een storage-pad als
+ * `profile-photos/<user_id>/foo.jpg` waar het id geen eigen segment is -
+ * wordt vervangen door `:id`. Geeft `null` terug als de URL niet te
+ * parsen is (blokkeert de breadcrumb dan niet, zie de aanroeper hieronder).
+ */
+function sanitizeRequestUrl(rawUrl: string): { host: string; path: string } | null {
+  try {
+    const url = new URL(rawUrl);
+    return { host: url.host, path: url.pathname.replace(UUID_RE, ":id") };
+  } catch {
+    return null;
+  }
+}
+
+/** Vervangt elk e-mailadres/UUID in een string door "[verwijderd]". */
+function redactIdentifiers(value: string): string {
+  return value.replace(EMAIL_RE, REDACTED).replace(UUID_RE, REDACTED);
+}
+
+/**
+ * `beforeBreadcrumb`: laat console-breadcrumbs volledig weg (die kunnen in
+ * theorie alles bevatten wat ergens gelogd wordt - de bekende twee
+ * plekken met een userId zijn al apart gefixt in lib/AuthContext.tsx/
+ * lib/notifications.ts, maar dit is de vangnet-laag voor elke andere/
+ * toekomstige console-aanroep) en herleidt een fetch/xhr-breadcrumb tot
+ * alleen method/host+pad(zonder id's)/status_code.
+ */
+function sanitizeBreadcrumb(breadcrumb: Breadcrumb): Breadcrumb | null {
+  if (breadcrumb.category === "console") return null;
+
+  if (breadcrumb.category === "fetch" || breadcrumb.category === "xhr") {
+    const rawUrl = breadcrumb.data?.url;
+    const sanitized = typeof rawUrl === "string" ? sanitizeRequestUrl(rawUrl) : null;
+    breadcrumb.data = {
+      method: breadcrumb.data?.method,
+      status_code: breadcrumb.data?.status_code,
+      url: sanitized ? `${sanitized.host}${sanitized.path}` : "[onbekende url]",
+    };
+  }
+
+  return breadcrumb;
+}
+
+/**
+ * `beforeSend`: voor de zekerheid ook op het volledige event - haalt
+ * `user`/`request.cookies`/`request.headers`/`request.data` weg (ook al
+ * wordt `Sentry.setUser()` nooit aangeroepen en staat `sendDefaultPii` al
+ * op false) en vervangt een e-mailadres/UUID in een exception-bericht
+ * door "[verwijderd]", voor het geval een (eigen of third-party) Error's
+ * `message` er zelf een bevat.
+ */
+function scrubEvent(event: ErrorEvent): ErrorEvent {
+  delete event.user;
+  if (event.request) {
+    delete event.request.cookies;
+    delete event.request.headers;
+    delete event.request.data;
+  }
+  if (event.message) event.message = redactIdentifiers(event.message);
+  event.exception?.values?.forEach((exception) => {
+    if (exception.value) exception.value = redactIdentifiers(exception.value);
+  });
+  return event;
+}
 
 /**
  * Call once, as early as possible in App.tsx (before anything else can
@@ -73,6 +159,8 @@ export function initSentry() {
     // comment above) - crash reports stay limited to the "expo" context
     // set below plus whatever the SDK's default integrations capture.
     sendDefaultPii: false,
+    beforeBreadcrumb: sanitizeBreadcrumb,
+    beforeSend: scrubEvent,
   });
 
   Sentry.setContext("expo", {

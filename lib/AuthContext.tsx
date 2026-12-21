@@ -48,18 +48,19 @@ const AuthContext = createContext<AuthContextValue>({
 // column-level SELECT on latitude/longitude is revoked entirely
 // (supabase/migrations/0014_discover_profiles_location_privacy.sql), so
 // even reading back your own coordinates needs this SECURITY DEFINER
-// function scoped to auth.uid()'s own row. `userId` is only used for the
-// log line below - the function itself always resolves to the calling
-// session's own user regardless of what's passed here.
-async function fetchHasLocation(userId: string): Promise<boolean> {
+// function, which always resolves to the calling session's own user -
+// no user id needs to be passed in or logged here.
+async function fetchHasLocation(): Promise<boolean> {
   const { data, error } = await supabase.rpc("get_my_location");
   if (error) {
     console.warn("[AuthContext] Kon locatiestatus niet ophalen:", error);
     return false;
   }
   const row = Array.isArray(data) ? data[0] : data;
+  // Geen userId of de rij zelf (lat/long/city zijn ook persoonsgegevens)
+  // loggen - alleen het afgeleide, niet-herleidbare resultaat.
   const hasLocation = Boolean(row && (row.latitude != null || row.longitude != null || row.city));
-  console.log("[AuthContext] Locatiestatus voor", userId, "->", row, "hasLocation:", hasLocation);
+  console.log("[AuthContext] Locatiestatus: hasLocation=", hasLocation);
   return hasLocation;
 }
 
@@ -101,10 +102,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         if (data.session?.user) {
           checkedUserIdRef.current = data.session.user.id;
           setCheckingLocation(true);
-          const [hasLoc, seenOnboarding] = await Promise.all([
-            fetchHasLocation(data.session.user.id),
-            hasSeenOnboarding(data.session.user.id),
-          ]);
+          const [hasLoc, seenOnboarding] = await Promise.all([fetchHasLocation(), hasSeenOnboarding(data.session.user.id)]);
           setHasLocation(hasLoc);
           setOnboardingSeen(seenOnboarding);
           setCheckingLocation(false);
@@ -162,7 +160,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       checkedUserIdRef.current = userId;
       setCheckingLocation(true);
-      Promise.all([fetchHasLocation(userId), hasSeenOnboarding(userId)]).then(([hasLoc, seenOnboarding]) => {
+      Promise.all([fetchHasLocation(), hasSeenOnboarding(userId)]).then(([hasLoc, seenOnboarding]) => {
         setHasLocation(hasLoc);
         setOnboardingSeen(seenOnboarding);
         setCheckingLocation(false);

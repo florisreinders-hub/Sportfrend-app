@@ -114,7 +114,7 @@ export async function registerForPushNotificationsAsync(userId: string): Promise
 
     try {
       await saveExpoPushToken(userId, token);
-      console.log("[Notifications] Push-token geregistreerd voor", userId);
+      console.log("[Notifications] Push-token geregistreerd.");
     } catch (error) {
       console.warn("[Notifications] Kon push-token niet opslaan:", getDataErrorMessage(error));
     }

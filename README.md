@@ -1709,6 +1709,44 @@ terecht, met leesbare (niet-geminificeerde) stacktraces.
   daar komt), dus dit is het enige punt waar zo'n fout alsnog gerapporteerd
   wordt.
 
+**Privacy: wat er wel/niet naar Sentry gaat (privacyverklaring v4)** - de
+privacyverklaring belooft dat er geen gebruikers-ID of e-mailadres aan een
+foutmelding gekoppeld wordt. `sendDefaultPii: false` hierboven weert al
+IP-adres/cookies op SDK-niveau, en deze app roept sowieso nergens
+`Sentry.setUser()`/`setTag()`/`setExtra()`/`captureMessage()` met
+gebruikersdata aan (de enige `setContext()`-aanroep, `"expo"` in
+`lib/sentry.ts`, bevat alleen build-/kanaalmetadata - `isEmbeddedLaunch`,
+`runtimeVersion`, `updateId`, `channel`). Twee extra lagen in
+`Sentry.init()` zorgen ervoor dat ook *breadcrumbs* en de rest van het
+*event* geen persoonsgegevens kunnen bevatten:
+
+- **`beforeBreadcrumb`**: laat elke `console`-breadcrumb volledig weg
+  (Sentry bewaart `console.log`/`warn`/`error` standaard als breadcrumb -
+  dat zou anders alles kunnen bevatten wat waar dan ook gelogd wordt) en
+  herleidt een `fetch`/`xhr`-breadcrumb (elk netwerkverzoek, dus ook elke
+  Supabase-aanroep) tot alleen `method`/`status_code` + een gesaneerde
+  URL: de querystring wordt volledig weggegooid (daar staan PostgREST-
+  filters als `/rest/v1/profiles?id=eq.<uuid>` in) en elk UUID-vormig
+  pad**segment of -substring** wordt vervangen door `:id` - dat laatste
+  dekt ook een storage-pad waar het id geen eigen segment is, zoals
+  `profile-photos/<user_id>/foo.jpg`.
+- **`beforeSend`**: voor de zekerheid ook op het volledige event - haalt
+  `user`/`request.cookies`/`request.headers`/`request.data` weg, en
+  vervangt een e-mailadres/UUID in een exception-bericht door
+  `"[verwijderd]"` (voor het geval een - eigen of third-party - `Error`'s
+  `message` er zelf een bevat).
+
+Daarnaast zijn de twee plekken in de app die ooit een gebruikers-ID
+rechtstreeks loggen (`lib/AuthContext.tsx`'s `fetchHasLocation()`,
+`lib/notifications.ts`'s push-registratie) aangepast om dat niet meer te
+doen - bruikbaar voor debugging blijft het wel, bv. "Locatiestatus:
+hasLocation= true" in plaats van het id + de ruwe locatierij.
+`lib/api.ts`'s `getDataErrorMessage()` logt sindsdien ook alleen
+`code`/`message` van een Supabase-fout, nooit het hele foutobject
+(`details`/`hint` kunnen letterlijke rijwaarden bevatten, bv. bij een
+constraint-violation) - dit is de tweede laag bovenop `beforeBreadcrumb`
+hierboven, die console-breadcrumbs sowieso al volledig weglaat.
+
 **Waarom `SENTRY_DSN` (geen `EXPO_PUBLIC_`-prefix) via `extra` in plaats van
 rechtstreeks `process.env`:** een DSN is geen geheim (het is een write-only
 eindpunt-identifier, vergelijkbaar met een Segment/Mixpanel write-key) en zou
@@ -1829,6 +1867,25 @@ toegevoegd via `npx expo install expo-dev-client` en aan `app.config.js`'s
 `plugins` toegevoegd (veilig voor élk profiel - `eas.json`'s eigen
 `developmentClient`-vlag per profiel bepaalt of de dev-launcher-native-code
 daadwerkelijk actief is, niet de aanwezigheid van deze plugin).
+
+**Aanvulling (privacy: `beforeBreadcrumb`/`beforeSend`)**: `npx tsc
+--noEmit` blijft schoon. De kern van de logica - de URL-/UUID-/e-mail-
+regex'en - is apart, buiten de RN-sandbox om (dat native module laden kan
+hier niet), tegen representatieve Supabase-URL's getest: een
+PostgREST-filter (`.../rest/v1/profiles?id=eq.<uuid>`) herleidt correct
+tot alleen `/rest/v1/profiles`, een storage-pad
+(`.../profile-photos/<user_id>/foo.jpg` en een chat-images-pad met twéé
+id's na elkaar, `<matchId>/<userId>-<timestamp>.jpg`) herleidt correct
+tot `:id` op elke id-plek, en een e-mailadres/UUID in een losse string
+wordt correct door `"[verwijderd]"` vervangen. Wat hier **niet** getest
+kon worden (geen live Sentry-account/netwerktoegang tot sentry.io vanuit
+deze sandbox, zelfde beperking als hierboven): dat `beforeBreadcrumb`/
+`beforeSend` ook daadwerkelijk aangeroepen worden door de SDK zelf vóór
+een event verstuurd wordt, en dat een echte crash met een echte Supabase-
+aanroep ervoor in de breadcrumbs er in het Sentry-dashboard ook
+daadwerkelijk gesaneerd uitziet - controleer dat zelf met de
+test-crash-knop (stap 6 hierboven), terwijl er ergens tussendoor een
+Supabase-aanroep is gedaan (bv. naar Instellingen navigeren).
 
 ## Contentfilter (aanstootgevende taal)
 
