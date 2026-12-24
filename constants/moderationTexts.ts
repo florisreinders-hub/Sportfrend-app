@@ -65,10 +65,42 @@ export const MODERATION_ACTIE_OPTIONS: { value: ModerationActionType; label: str
   Object.keys(MODERATION_ACTIE_LABELS) as ModerationActionType[]
 ).map((value) => ({ value, label: MODERATION_ACTIE_LABELS[value] }));
 
-export const MODERATION_GRONDSLAG_HINT =
-  "Op welke grondslag is dit gebaseerd? Kies 'Voorwaarden' en vul het artikelnummer in (de gedragsregels staan in " +
-  "artikel 7, bv. 7.1 - artikel 9 gaat over meldingen en moderatie zelf, niet over de regels waar iemand zich aan " +
-  "moet houden), of 'Wet' als het om een wettelijke verplichting gaat.";
+export const MODERATION_GRONDSLAG_HINT = "Op welke grondslag is dit gebaseerd?";
+
+/**
+ * Vaste keuzelijst i.p.v. een vrij artikelnummer-veld (deel 2/2 - zie
+ * 0049_moderation_enforcement.sql's module-doc: de bestaande check-
+ * constraint op moderation_actions.grondslag staat deze drie waarden al
+ * toe, dus hoeft niet te wijzigen). [controleren door jurist] of 9.7/10.1
+ * daadwerkelijk de juiste artikelnummers zijn.
+ */
+export const MODERATION_GRONDSLAG_OPTIONS: { value: string; label: string }[] = [
+  { value: "voorwaarden_artikel_9.7", label: "Artikel 9.7 van de Algemene Voorwaarden" },
+  { value: "voorwaarden_artikel_10.1", label: "Artikel 10.1 van de Algemene Voorwaarden" },
+  { value: "wet", label: "Wettelijke verplichting" },
+];
+
+/**
+ * Duurkeuze voor 'beperking'/'schorsing' (ModerationActionModal.tsx) -
+ * vult loopt_tot (null = "onbepaald") en duur_omschrijving automatisch
+ * in, zie moderationDurationText() hieronder. 0049_moderation_enforcement.sql's
+ * active_restriction() leest loopt_tot live, dus de maatregel verloopt
+ * vanzelf na deze termijn - geen cronjob nodig.
+ */
+export const MODERATION_DURATION_OPTIONS: { value: string; label: string; days: number | null }[] = [
+  { value: "1", label: "1 dag", days: 1 },
+  { value: "3", label: "3 dagen", days: 3 },
+  { value: "7", label: "7 dagen", days: 7 },
+  { value: "14", label: "14 dagen", days: 14 },
+  { value: "30", label: "30 dagen", days: 30 },
+  { value: "onbepaald", label: "Onbepaald (tot opheffing)", days: null },
+];
+
+/** Automatisch gegenereerde duur_omschrijving-tekst - zie MODERATION_DURATION_OPTIONS hierboven. */
+export function moderationDurationText(actie: ModerationActionType, durationLabel: string): string {
+  const scope = actie === "schorsing" ? "account volledig geblokkeerd" : "geen berichten of prikbordberichten kunnen sturen";
+  return `${durationLabel}, ${scope}`;
+}
 
 export const MODERATION_EXCEPTION_CHECKBOX_LABEL =
   "Geen motivering versturen (bijv. een lopend strafrechtelijk onderzoek)";
@@ -89,10 +121,8 @@ export const MODERATION_FACTS_HINT =
  * content_verwijderd, account_verwijderd of geen_actie.
  */
 export const MODERATION_DURATION_LABEL = "Duur en reikwijdte";
-export const MODERATION_DURATION_PLACEHOLDER = "Bijv. 7 dagen, geen berichten kunnen sturen";
 export const MODERATION_DURATION_HINT =
-  "Verplicht bij een beperking of schorsing: hoe lang duurt deze maatregel, en wat houdt hij precies in?";
-export const MODERATION_DURATION_MAX_LENGTH = 300;
+  "Verplicht bij een beperking of schorsing - kies de duur, de reikwijdte wordt automatisch ingevuld.";
 
 // ─────────────────────────────────────────────────────────────────────────
 // Mailregels van de motiveringsmail (supabase/functions/

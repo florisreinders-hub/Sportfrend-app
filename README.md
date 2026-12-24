@@ -3088,6 +3088,75 @@ wordt **niet** automatisch uitgevoerd door deze PR - draai hem handmatig
 in de Supabase SQL Editor na het mergen, net als elke eerdere migratie in
 dit overzicht.
 
+## Moderatiebeslissingen daadwerkelijk afdwingen (`0049_moderation_enforcement.sql`)
+
+Deel 2/2 - deel 1 (hierboven, `0048_reports_content_link.sql`) koppelde een melding alleen aan de gemelde inhoud. Dit deel maakt de vier maatregelen uit het "Moderatiebeslissingen-logboek" (hierboven) ook echt werkend, **in de database** (de app mag dit niet als enige slot gebruiken):
+
+- **`'beperking'`**: geen chatberichten/prikbordberichten kunnen versturen tot de einddatum. Profiel blijft zichtbaar, matches blijven bestaan, alles lezen blijft kunnen.
+- **`'schorsing'`**: account volledig geblokkeerd - niet zichtbaar voor anderen (niet in Ontdekken, geen nieuwe swipes, geen berichten versturen, prikbordberichten verborgen in de feed); het abonnement loopt gewoon door.
+- **`'content_verwijderd'`**: het gemelde bericht/prikbordbericht + een eventuele afbeelding worden definitief gewist (alleen de snapshot bij de melding blijft bewaard).
+- **`'account_verwijderd'`**: de bestaande `delete-account`-logica (ongewijzigd), nu met een extra bevestiging in `ModerationActionModal.tsx`.
+- **`'geen_actie'`**: ongewijzigd, alleen vastleggen.
+
+**Nieuwe kolommen op `moderation_actions`**: `loopt_tot` (`null` = onbepaald, tot opheffing), `opgeheven_at`, `uitgevoerd_at`. Een maatregel is *actief* als `actie in ('beperking','schorsing')`, `opgeheven_at is null`, en (`loopt_tot is null` of `loopt_tot > now()`) - dit is een **live** voorwaarde, geen opgeslagen vlag, dus een maatregel verloopt vanzelf zodra `loopt_tot` verstrijkt. Geen cronjob of periodieke taak nodig (dit project gebruikt daar sowieso nergens anders al pg_cron voor dit soort afdwinging, zie de `cleanup_expired_data()`-sectie hierboven voor het enige bestaande gebruik).
+
+**Drie database-functies, met bewust verschillende rechten**:
+- `public.active_restriction(uid)` - geeft de volledige actieve maatregel van een willekeurige gebruiker terug (type, einddatum, redencategorie). **Uitsluitend intern** - nooit aan `anon`/`authenticated` gegeven, want dat zou elke gebruiker een manier geven om de moderatiegeschiedenis van een ander op te zoeken. Alleen bruikbaar door andere `SECURITY DEFINER`-functies/triggers in dezelfde migratie (die draaien al als hun eigenaar, dus hebben zelf geen apart recht nodig).
+- `public.is_account_suspended(uid)` - dunne, uitsluitend booleaanse wrapper eromheen. Wél aan `authenticated` gegeven (nooit `anon`), omdat de prikbordfeed-RLS-policy dit rechtstreeks vanuit een gewone sessie moet kunnen aanroepen - geeft bewust alleen "is deze gebruiker nu geschorst" terug, geen reden/einddatum.
+- `public.my_moderation_status()` - wat de ingelogde gebruiker zelf mag weten over zijn eigen status (actie/einddatum/redencategorie, **nooit** de interne toelichting). Wél aan `authenticated` gegeven, maar uitsluitend voor `auth.uid()` zelf (geen parameter).
+
+**Afdwinging in de database** (niet alleen de app):
+- Nieuwe `BEFORE INSERT`-triggers op `messages`/`posts` (`enforce_moderation_before_write()`) weigeren de insert met een Nederlandse foutmelding en een eigen foutcode `MD001` (zelfde patroon als `LC001`, zie de locatie-sectie hieronder) zodra de afzender/auteur een actieve beperking óf schorsing heeft.
+- Een nieuwe trigger op `swipes` (`enforce_suspension_on_swipe()`) weigert alleen bij een actieve **schorsing** (een beperking raakt swipen niet, zie de vastgelegde keuzes hierboven).
+- `discover_profiles()` is volledig herplaatst (zelfde signatuur/bron als `0046_location_privacy_and_retention.sql`) met twee toevoegingen: een geschorste **aanroeper** krijgt meteen niets terug, en een geschorste **kandidaat** wordt uitgesloten (zowel in de dagelijkse-quotumkeuze als de einduitkomst).
+- De posts-SELECT-policy (`0022_posts_premium_only.sql`) is uitgebreid met "de auteur zelf, of de auteur is niet geschorst" - verbergt dus prikbordberichten van een geschorste gebruiker voor iedereen behalve die gebruiker zelf.
+
+**Een moderator kan zichzelf niet beperken of schorsen**: een nieuwe `BEFORE INSERT`-trigger op `moderation_actions` zelf (`before_insert_moderation_action()`) weigert dit zodra `target_user_id = beslist_door`, of de target zelf een moderator-account is (via de eveneens interne `is_moderator_account(uid)`). Dezelfde trigger zet ook meteen `uitgevoerd_at` voor `'beperking'`/`'schorsing'`/`'geen_actie'` - voor die drie IS het vastleggen zelf de uitvoering; `'content_verwijderd'`/`'account_verwijderd'` houden dit bewust `null` tot hun eigen, aparte uitvoeringsstap lukt (zie hieronder).
+
+**Rechten blijven altijd werken, óók tijdens een schorsing**: gegevens exporteren, account verwijderen, klantenservice/bezwaar, uitloggen, meldingen indienen, gebruikers blokkeren - geen van deze paden is door deze migratie aangeraakt (geen nieuwe trigger/policy op `reports`, `blocks`, `support_requests`, of de `delete-account`/`send-data-export-email`-Edge-Functions).
+
+### Nieuwe Edge Function: `apply-moderation-action`
+
+Voert `'content_verwijderd'` daadwerkelijk uit - wist het gemelde bericht/prikbordbericht (via `moderation_actions.content_type`/`content_id`, een kopie van de melding, zie `0048`) en een eventuele chatafbeelding, en zet daarna `uitgevoerd_at`. Nodig omdat het verwijderen van een Storage-object de service-role vereist (`chat-images` is sinds `0047_private_storage.sql` alleen leesbaar voor de twee deelnemers van de match - de moderator krijgt daar bewust **geen** bredere rechten op), en er geen RLS-policy bestaat die de moderator toestaat andermans `messages`/`posts` te verwijderen. Gebruikt uitsluitend de Storage API (`storage.remove()`), **nooit** een rechtstreekse SQL-delete op `storage.objects`. Idempotent: een al verwijderd bericht/prikbordbericht telt als geslaagd, zodat "Opnieuw proberen" na een netwerkblip vanzelf een no-op-succes wordt.
+
+Net als `delete-account`/`send-moderation-decision`/`moderation-evidence`/`withdraw-subscription` moet deze functie **met** JWT-verificatie gedeployed worden (dus **zonder** `--no-verify-jwt`):
+
+```bash
+supabase functions deploy apply-moderation-action
+```
+
+Vereist geen nieuwe secrets.
+
+### App-UI
+
+- **`ModerationActionModal.tsx`**: bij `'beperking'`/`'schorsing'` is een duurkeuze verplicht (1/3/7/14/30 dagen, of onbepaald) - zet `loopt_tot` en vult `duur_omschrijving` automatisch in (bv. `"7 dagen, geen berichten of prikbordberichten kunnen sturen"`). Het vrije `grondslag`-veld is vervangen door een vaste keuzelijst (artikel 9.7, artikel 10.1, of een wettelijke verplichting) - de bestaande check-constraint op `moderation_actions.grondslag` staat deze waarden al toe, dus die hoefde niet te wijzigen. Bij `'account_verwijderd'` vraagt het scherm een extra bevestiging voordat het de bestaande `delete-account`-logica aanroept; bij `'content_verwijderd'` roept het meteen `apply-moderation-action` aan (best-effort - lukt dit niet, dan toont het logboek in `ModerationScreen.tsx` een "Opnieuw proberen"-knop).
+- **`ModerationScreen.tsx`**: een actieve beperking/schorsing in het logboek toont de einddatum en een knop **"Maatregel opheffen"** (zet `opgeheven_at` - werkt direct, `active_restriction()` leest dit live). Een nog niet uitgevoerde `'content_verwijderd'`-beslissing toont "Nog niet uitgevoerd" + **"Opnieuw proberen"**.
+- **`lib/AuthContext.tsx`**: nieuw `moderationStatus`/`refreshModerationStatus()` - haalt `my_moderation_status()` op bij opstarten, bij elke terugkeer naar de voorgrond (`AppState`), en handmatig wanneer een server-aanroep foutcode `MD001` teruggeeft (`getDataErrorMessage()` herkent die code, net als `LC001`).
+- **`RootNavigator.tsx`**: zodra `moderationStatus.actie === 'schorsing'` is, wordt **uitsluitend** `SuspendedScreen` getoond (geen `BottomNav`, geen andere route bereikbaar) - zelfde soort volledige stack-vervanging als de bestaande `!session`-tak. Dit is zelf geen beveiligingsgrens (die zit in de database), puur UX.
+- **`SuspendedScreen.tsx`** (nieuw): toont de reden (redencategorie), de einddatum (of "onbepaald"), een "Bezwaar maken per e-mail"-knop (`mailto:` naar `info.sportfrend@gmail.com`), en de drie altijd-beschikbare acties: Gegevens downloaden (hergebruikt `fetchDataExport()`/`sendDataExportEmail()`), Account verwijderen, Uitloggen.
+- **`ChatDetailScreen.tsx`**/**`NewPostScreen.tsx`**: bij een actieve beperking een duidelijke banner + uitgeschakelde invoer/verzendknop, met de einddatum erbij. Nooit een technische foutmelding - de `MD001`-catch is puur een vangnet (ververst de status, de database wijst het sowieso al af).
+
+### `send-moderation-decision`
+
+Noemt voortaan, alleen bij `'beperking'`/`'schorsing'` mét een `loopt_tot`, de einddatum in de "Duur en reikwijdte"-paragraaf (`"Deze maatregel loopt tot <datum>."`) - bij een onbepaalde duur (`loopt_tot` null) blijft de mail ongewijzigd, want `duur_omschrijving` noemt dat zelf al ("Onbepaald (tot opheffing)"). Nieuwe Deno-tests hiervoor staan in `buildEmail.test.ts` (zelfde "kon niet lokaal uitgevoerd worden"-voorbehoud als de rest van dat bestand).
+
+### Getest
+
+Lokaal (los Postgres-schema met `profiles`/`matches`/`messages`/`posts`/`swipes`/`subscriptions`/`moderation_actions`, zelfde opzet als eerdere migraties) - de migratie draait idempotent. Scenario's bevestigd:
+- Een gewone gebruiker kan geen maatregel op zichzelf of een ander instellen (RLS weigert de INSERT al, geen moderator).
+- De moderator kan zichzelf niet schorsen/beperken (eigen trigger, duidelijke foutmelding).
+- Een beperkte gebruiker kan geen bericht of prikbordbericht plaatsen (errcode `MD001`), maar kan nog gewoon lezen.
+- Na het verlopen van `loopt_tot` werkt versturen vanzelf weer - geen cronjob nodig.
+- Een opgeheven maatregel (`opgeheven_at` gezet) werkt direct, ook zonder dat `loopt_tot` ooit verstrijkt.
+- Een geschorste gebruiker kan niet swipen (errcode `MD001`).
+- Een geschorste gebruiker verschijnt niet in `discover_profiles()` van een ander, en krijgt zelf niets terug als aanroeper.
+- Prikbordberichten van een geschorste gebruiker zijn verborgen voor een match-partner, maar blijven zichtbaar voor de auteur zelf.
+- `my_moderation_status()` geeft de eigen status correct terug (en niets voor een gewone gebruiker); `active_restriction()`/`is_moderator_account()` zijn bevestigd NIET rechtstreeks aanroepbaar door `authenticated`.
+
+`npx tsc --noEmit` blijft schoon. De nieuwe Edge Function (`apply-moderation-action`) en een live tik-test op een device (inclusief het schorsingsscherm) konden niet getest worden in deze sandbox (geen netwerktoegang tot Supabase) - zie het testplan in de bijbehorende PR-beschrijving voor een handmatige iPhone-test met twee accounts.
+
+**Let op bij het draaien van deze migratie**: `0049_moderation_enforcement.sql` wordt **niet** automatisch uitgevoerd door de PR - draai hem handmatig in de Supabase SQL Editor na het mergen, net als elke eerdere migratie in dit overzicht.
+
 ## Scripts
 
 - `npm start` — start de Expo dev server

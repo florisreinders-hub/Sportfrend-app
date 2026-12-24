@@ -43,10 +43,12 @@ import PricingScreen from "@/app/premium/PricingScreen";
 
 import OnboardingScreen from "@/app/onboarding/OnboardingScreen";
 
+import SuspendedScreen from "@/app/settings/SuspendedScreen";
+
 const Stack = createNativeStackNavigator<RootStackParamList>();
 
 export function RootNavigator() {
-  const { session, initializing, hasLocation, onboardingSeen, checkingLocation } = useAuth();
+  const { session, initializing, hasLocation, onboardingSeen, checkingLocation, moderationStatus } = useAuth();
 
   // While signed in, hold the spinner a beat longer to know whether the
   // profile already has a location before the navigator picks its first
@@ -59,6 +61,22 @@ export function RootNavigator() {
       <View style={{ flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: colors.background }}>
         <ActivityIndicator color={colors.primary} size="large" />
       </View>
+    );
+  }
+
+  // Een geschorste gebruiker ziet UITSLUITEND SuspendedScreen - geen
+  // enkele andere route in deze stack is bereikbaar (geen BottomNav,
+  // geen diepe link, geen vorige navigatiestatus die terugkeert) zolang
+  // moderationStatus.actie === 'schorsing' is. Dit is zelf GEEN
+  // beveiligingsgrens (die zit in de database, zie
+  // 0049_moderation_enforcement.sql) - puur UX, zodat de gebruiker nooit
+  // per ongeluk een scherm ziet dat toch alleen een MD001-foutmelding zou
+  // opleveren.
+  if (session && moderationStatus?.actie === "schorsing") {
+    return (
+      <Stack.Navigator screenOptions={{ headerShown: false }}>
+        <Stack.Screen name="Suspended" component={SuspendedScreen} />
+      </Stack.Navigator>
     );
   }
 

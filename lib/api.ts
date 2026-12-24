@@ -59,6 +59,18 @@ export function getDataErrorMessage(error: unknown): string {
         // zodra een gebruiker latitude/longitude voor de 6e keer in 24
         // uur probeert te wijzigen.
         return "Je kunt je locatie vandaag niet nog een keer wijzigen. Probeer het morgen opnieuw.";
+      case "MD001":
+        // Eigen foutcode, opgegooid door enforce_moderation_before_write()/
+        // enforce_suspension_on_swipe() (0049_moderation_enforcement.sql)
+        // zodra een beperkte/geschorste gebruiker toch probeert te
+        // versturen/swipen. Dit is alleen een defensief vangnet - de app
+        // toont normaal al vooraf een banner/geblokkeerde knop op basis
+        // van my_moderation_status() (zie lib/AuthContext.tsx), dus deze
+        // tekst is zelden daadwerkelijk zichtbaar. Geen technisch detail
+        // tonen: de aanroepende catch-blokken (ChatDetailScreen.tsx,
+        // NewPostScreen.tsx) vragen bij deze code de status opnieuw op in
+        // plaats van simpelweg deze zin te tonen.
+        return "Dit is op dit moment niet mogelijk voor je account. We werken je status bij.";
       case "23514": {
         // check_violation - profiles_birthdate_min_age_check
         // (0015_profiles_min_age_check.sql) is the one a client can
@@ -1578,12 +1590,26 @@ export type ModerationAction = {
   /** Kopie van de melding (0048_reports_content_link.sql) - blijft aan het besluit gekoppeld ook als report_id null wordt. */
   content_type: "profile" | "message" | "post" | null;
   content_id: string | null;
+  /** null = onbepaald (tot opheffing) - alleen relevant bij 'beperking'/'schorsing' (0049_moderation_enforcement.sql). */
+  loopt_tot: string | null;
+  /** Gezet via liftModerationAction() ("Maatregel opheffen" in ModerationScreen.tsx). */
+  opgeheven_at: string | null;
+  /**
+   * Voor 'beperking'/'schorsing'/'geen_actie' meteen gezet door de
+   * database zelf (het vastleggen IS de uitvoering). Voor
+   * 'content_verwijderd'/'account_verwijderd' blijft dit null totdat de
+   * daadwerkelijke uitvoering is gelukt (zie applyModerationAction()/
+   * de delete-account-aanroep in ModerationActionModal.tsx) - zo weet
+   * ModerationScreen wanneer een "Opnieuw proberen"-knop nodig is.
+   */
+  uitgevoerd_at: string | null;
   target: Profile | null;
 };
 
 const MODERATION_ACTION_COLUMNS =
   "id, report_id, target_user_id, actie, reden_categorie, toelichting_feiten, grondslag, automatisch_beslist, " +
-  "beslist_door, uitzondering_geen_motivering, duur_omschrijving, motivering_verstuurd_at, created_at, content_type, content_id";
+  "beslist_door, uitzondering_geen_motivering, duur_omschrijving, motivering_verstuurd_at, created_at, content_type, " +
+  "content_id, loopt_tot, opgeheven_at, uitgevoerd_at";
 
 /** Voor "toon per melding het logboek" (ModerationScreen.tsx) - haalt alle al vastgelegde beslissingen op voor een lijst meldingen in één keer. */
 export async function fetchModerationActionsForReports(reportIds: string[]): Promise<ModerationAction[]> {
@@ -1611,6 +1637,8 @@ export type RecordModerationActionInput = {
   /** Gekopieerd van de melding (ModerationScreen.tsx) - null als deze actie niet van een melding afkomstig is. */
   contentType?: "profile" | "message" | "post" | null;
   contentId?: string | null;
+  /** Verplicht bij 'beperking'/'schorsing' (de duurkeuze in ModerationActionModal.tsx) - null = onbepaald, tot opheffing. */
+  loopTot?: string | null;
 };
 
 /**
@@ -1638,11 +1666,84 @@ export async function recordModerationAction(beslistDoor: string, input: RecordM
       duur_omschrijving: input.duurOmschrijving ?? null,
       content_type: input.contentType ?? null,
       content_id: input.contentId ?? null,
+      loopt_tot: input.loopTot ?? null,
     })
     .select(`${MODERATION_ACTION_COLUMNS}, target:profiles!moderation_actions_target_user_id_fkey(${PROFILE_COLUMNS})`)
     .single();
   if (error) throw error;
   return data as unknown as ModerationAction;
+}
+
+/**
+ * "Maatregel opheffen" (ModerationScreen.tsx) - zet opgeheven_at, waarna
+ * active_restriction() deze maatregel meteen niet meer als actief ziet
+ * (0049_moderation_enforcement.sql). RLS: alleen de moderator, zelfde
+ * policy als recordModerationAction() hierboven.
+ */
+export async function liftModerationAction(actionId: string): Promise<ModerationAction> {
+  const { data, error } = await supabase
+    .from("moderation_actions")
+    .update({ opgeheven_at: new Date().toISOString() })
+    .eq("id", actionId)
+    .select(`${MODERATION_ACTION_COLUMNS}, target:profiles!moderation_actions_target_user_id_fkey(${PROFILE_COLUMNS})`)
+    .single();
+  if (error) throw error;
+  return data as unknown as ModerationAction;
+}
+
+/**
+ * Zet uitgevoerd_at voor een beslissing waarvan de uitvoering buiten
+ * deze functie om is gelukt (bv. 'account_verwijderd' na een geslaagde
+ * deleteAccount()-aanroep in ModerationActionModal.tsx) - voor
+ * 'content_verwijderd' gebeurt dit al server-side door
+ * applyModerationAction() hieronder, dus die roept dit zelf niet aan.
+ */
+export async function markModerationActionExecuted(actionId: string): Promise<void> {
+  const { error } = await supabase.from("moderation_actions").update({ uitgevoerd_at: new Date().toISOString() }).eq("id", actionId);
+  if (error) throw error;
+}
+
+/**
+ * Voert 'content_verwijderd' daadwerkelijk uit: wist het gemelde bericht/
+ * prikbordbericht (en een eventuele chatafbeelding) via de
+ * apply-moderation-action Edge Function - die alleen met de service-role
+ * bij storage.objects kan, en zelf opnieuw verifieert dat de aanroeper de
+ * moderator is. Nooit een directe SQL-delete op storage.objects vanuit de
+ * client. Bij een mislukking blijft de al vastgelegde beslissing
+ * (recordModerationAction() hierboven) gewoon bestaan met uitgevoerd_at
+ * op null - ModerationScreen.tsx toont dan een "Opnieuw proberen"-knop
+ * die dit opnieuw aanroept.
+ */
+export async function applyModerationAction(actionId: string): Promise<void> {
+  const { error } = await supabase.functions.invoke("apply-moderation-action", {
+    body: { actionId },
+  });
+  if (error) {
+    const context = (error as { context?: Response }).context;
+    const body = context ? await context.clone().json().catch(() => null) : null;
+    throw body?.error ? new Error(body.error) : error;
+  }
+}
+
+export type MyModerationStatus = {
+  actie: "beperking" | "schorsing";
+  loopt_tot: string | null;
+  reden_categorie: string;
+} | null;
+
+/**
+ * Wat de ingelogde gebruiker zelf mag weten over zijn eigen actieve
+ * beperking/schorsing (nooit de interne toelichting) -
+ * public.my_moderation_status() (0049_moderation_enforcement.sql) geeft
+ * 0 of 1 rij terug. Door lib/AuthContext.tsx aangeroepen bij opstarten,
+ * bij terugkeer naar de app (AppState), en na een fout met errcode
+ * MD001 - zie getDataErrorMessage() hieronder.
+ */
+export async function fetchMyModerationStatus(): Promise<MyModerationStatus> {
+  const { data, error } = await supabase.rpc("my_moderation_status");
+  if (error) throw error;
+  const row = Array.isArray(data) ? data[0] : data;
+  return row?.actie ? (row as MyModerationStatus) : null;
 }
 
 export type SendModerationDecisionEmailResult = { emailSent: boolean; skipped: boolean };

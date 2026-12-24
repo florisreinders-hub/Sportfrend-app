@@ -14,12 +14,14 @@ import { MODERATOR_EMAIL } from "@/constants/moderator";
 import { MODERATION_ACTIE_LABELS } from "@/constants/moderationTexts";
 import { deleteAccount } from "@/lib/auth";
 import {
+  applyModerationAction,
   fetchModerationActionsForReports,
   fetchModerationEvidenceUrl,
   fetchOpenReports,
   fetchOpenWithdrawalRequests,
   fetchRecentFlaggedContent,
   getDataErrorMessage,
+  liftModerationAction,
   ModerationAction,
   ModerationFlaggedContent,
   ModerationReport,
@@ -33,6 +35,15 @@ const CONTENT_TYPE_LABELS: Record<ModerationReport["content_type"], string> = {
   message: "Bericht",
   post: "Prikbordbericht",
 };
+
+/** Zelfde "actief"-definitie als active_restriction() (0049_moderation_enforcement.sql). */
+function isActiveRestriction(action: ModerationAction): boolean {
+  return (
+    (action.actie === "beperking" || action.actie === "schorsing") &&
+    action.opgeheven_at === null &&
+    (action.loopt_tot === null || new Date(action.loopt_tot).getTime() > Date.now())
+  );
+}
 
 const STALE_REPORT_HOURS = 48;
 const MS_PER_HOUR = 60 * 60 * 1000;
@@ -125,6 +136,41 @@ export default function ModerationScreen({ navigation }: Props) {
       ...prev,
       [action.report_id as string]: [action, ...(prev[action.report_id as string] ?? [])],
     }));
+  };
+
+  /** Vervangt één rij in actionsByReport door een bijgewerkte versie - voor "Maatregel opheffen"/"Opnieuw proberen" hieronder. */
+  const replaceAction = (updated: ModerationAction) => {
+    if (!updated.report_id) return;
+    setActionsByReport((prev) => ({
+      ...prev,
+      [updated.report_id as string]: (prev[updated.report_id as string] ?? []).map((a) => (a.id === updated.id ? updated : a)),
+    }));
+  };
+
+  const [liftingId, setLiftingId] = useState<string | null>(null);
+  const onLiftAction = async (action: ModerationAction) => {
+    setLiftingId(action.id);
+    try {
+      const updated = await liftModerationAction(action.id);
+      replaceAction(updated);
+    } catch (e) {
+      Alert.alert("Opheffen mislukt", getDataErrorMessage(e));
+    } finally {
+      setLiftingId(null);
+    }
+  };
+
+  const [retryingId, setRetryingId] = useState<string | null>(null);
+  const onRetryExecution = async (action: ModerationAction) => {
+    setRetryingId(action.id);
+    try {
+      await applyModerationAction(action.id);
+      replaceAction({ ...action, uitgevoerd_at: new Date().toISOString() });
+    } catch (e) {
+      Alert.alert("Uitvoeren mislukt", getDataErrorMessage(e));
+    } finally {
+      setRetryingId(null);
+    }
   };
 
   const staleReportsCount = reports.filter((r) => Date.now() - new Date(r.created_at).getTime() > STALE_REPORT_HOURS * MS_PER_HOUR).length;
@@ -249,14 +295,42 @@ export default function ModerationScreen({ navigation }: Props) {
                   <View style={styles.logBox}>
                     <Text style={styles.logTitle}>Logboek</Text>
                     {(actionsByReport[report.id] ?? []).map((action) => (
-                      <Text key={action.id} style={styles.logEntry}>
-                        {dateFmt(action.created_at)} · {MODERATION_ACTIE_LABELS[action.actie]} ·{" "}
-                        {action.uitzondering_geen_motivering
-                          ? "motivering niet verstuurd (uitzondering)"
-                          : action.motivering_verstuurd_at
-                            ? "motivering verstuurd"
-                            : "motivering (nog) niet verstuurd"}
-                      </Text>
+                      <View key={action.id} style={styles.logRow}>
+                        <Text style={styles.logEntry}>
+                          {dateFmt(action.created_at)} · {MODERATION_ACTIE_LABELS[action.actie]} ·{" "}
+                          {action.uitzondering_geen_motivering
+                            ? "motivering niet verstuurd (uitzondering)"
+                            : action.motivering_verstuurd_at
+                              ? "motivering verstuurd"
+                              : "motivering (nog) niet verstuurd"}
+                          {isActiveRestriction(action)
+                            ? ` · actief tot ${action.loopt_tot ? dateFmt(action.loopt_tot) : "onbepaald"}`
+                            : ""}
+                        </Text>
+                        {isActiveRestriction(action) ? (
+                          <Button
+                            label="Maatregel opheffen"
+                            variant="outline"
+                            onPress={() => onLiftAction(action)}
+                            loading={liftingId === action.id}
+                            disabled={liftingId !== null && liftingId !== action.id}
+                            style={styles.logActionButton}
+                          />
+                        ) : null}
+                        {action.actie === "content_verwijderd" && action.uitgevoerd_at === null ? (
+                          <>
+                            <Text style={styles.executionWarning}>Nog niet uitgevoerd.</Text>
+                            <Button
+                              label="Opnieuw proberen"
+                              variant="outline"
+                              onPress={() => onRetryExecution(action)}
+                              loading={retryingId === action.id}
+                              disabled={retryingId !== null && retryingId !== action.id}
+                              style={styles.logActionButton}
+                            />
+                          </>
+                        ) : null}
+                      </View>
                     ))}
                   </View>
                 ) : null}
@@ -469,6 +543,19 @@ const styles = StyleSheet.create({
     fontFamily: fonts.body,
     fontSize: fontSizes.xs,
     color: colors.black,
+    marginTop: 2,
+  },
+  logRow: {
+    marginBottom: spacing.xs,
+  },
+  logActionButton: {
+    marginTop: spacing.xs,
+    alignSelf: "flex-start",
+  },
+  executionWarning: {
+    fontFamily: fonts.bodySemiBold,
+    fontSize: fontSizes.xs,
+    color: colors.danger,
     marginTop: 2,
   },
   logButton: {
