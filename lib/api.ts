@@ -95,6 +95,16 @@ export type Profile = {
   level: string | null;
   city: string | null;
   search_radius_km: number | null;
+  /**
+   * `avatar_url`/`photo_url`: sinds `0047_private_storage.sql` een pad in
+   * de "profile-photos"-bucket (bv. "<user_id>/<bestand>"), niet meer de
+   * volledige publieke URL - toon altijd via `<StorageImage>`
+   * (`components/StorageImage.tsx`) of `getSignedUrl()`/`getSignedUrls()`
+   * (`lib/storage.ts`), nooit rechtstreeks in een `<Image source={{uri}}>`.
+   * `extractStoragePath()` in die module begrijpt ook nog de oude,
+   * volledige publieke URL (waarde vóór die migratie), dus dit werkt in
+   * beide situaties.
+   */
   avatar_url: string | null;
   photo_url: string | null;
 };
@@ -340,6 +350,7 @@ export type Message = {
   match_id: string;
   sender_id: string;
   body: string;
+  /** Sinds `0047_private_storage.sql` een pad in de "chat-images"-bucket, niet meer de volledige publieke URL - zie `Profile.photo_url`'s commentaar hierboven, zelfde aanpak. */
   image_url: string | null;
   created_at: string;
   read_at: string | null;
@@ -386,7 +397,7 @@ export async function fetchMessagesDailyStatus(): Promise<MessagesDailyStatus> {
   };
 }
 
-export async function sendMessage(matchId: string, senderId: string, body: string, imageUrl?: string | null) {
+export async function sendMessage(matchId: string, senderId: string, body: string, imagePath?: string | null) {
   // `image_url` is only ever included in the insert payload when an image
   // is actually being sent - never as an explicit `null`. PostgREST
   // validates every column named in the request body against its cached
@@ -400,13 +411,20 @@ export async function sendMessage(matchId: string, senderId: string, body: strin
   // there's no image keeps ordinary text messages working regardless of
   // whether that migration has been applied; only an actual image send
   // still requires it.
+  //
+  // `imagePath` (privacyverklaring v4, 0047_private_storage.sql): the
+  // "chat-images" storage PATH (e.g. "<matchId>/<senderId>-<timestamp>.jpg"),
+  // not a public URL - see lib/storage.ts for how this is turned into a
+  // viewable (signed) link. The column is still literally named
+  // `image_url` in the database (unchanged by 0047, only its contents
+  // changed), so the insert payload's key stays `image_url`.
   const row: { match_id: string; sender_id: string; body: string; image_url?: string } = {
     match_id: matchId,
     sender_id: senderId,
     body,
   };
-  if (imageUrl) {
-    row.image_url = imageUrl;
+  if (imagePath) {
+    row.image_url = imagePath;
   }
 
   const { data, error } = await supabase.from("messages").insert(row).select("*").single();
@@ -419,8 +437,9 @@ export async function sendMessage(matchId: string, senderId: string, body: strin
  * "<matchId>/<senderId>-<timestamp>.<ext>" (0018_chat_images.sql - the
  * match_id-keyed path is what the storage RLS policies check to allow
  * both participants, not just the sender, to read/manage it) and returns
- * its public URL. Caller is responsible for then passing that URL into
- * sendMessage.
+ * the storage PATH (not a public URL - the bucket is private since
+ * 0047_private_storage.sql, see lib/storage.ts). Caller is responsible
+ * for then passing that path into sendMessage.
  */
 export async function uploadChatImage(matchId: string, senderId: string, localUri: string): Promise<string> {
   const response = await fetch(localUri);
@@ -435,8 +454,7 @@ export async function uploadChatImage(matchId: string, senderId: string, localUr
     .upload(path, arrayBuffer, { contentType, upsert: true });
   if (uploadError) throw uploadError;
 
-  const { data } = supabase.storage.from("chat-images").getPublicUrl(path);
-  return data.publicUrl;
+  return path;
 }
 
 // ───────────────────────────────────────────────────────────────────────

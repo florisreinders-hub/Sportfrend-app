@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, FlatList, Image, Pressable, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View } from "react-native";
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { useFocusEffect } from "@react-navigation/native";
 import { RootStackParamList } from "@/navigation/types";
@@ -11,6 +11,8 @@ import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/lib/AuthContext";
 import { Conversation, fetchConversations, formatConversationTimestamp, getDataErrorMessage } from "@/lib/api";
 import { avatarPlaceholder } from "@/constants/placeholders";
+import { StorageImage } from "@/components/StorageImage";
+import { getSignedUrls } from "@/lib/storage";
 
 type Props = NativeStackScreenProps<RootStackParamList, "ChatList">;
 
@@ -28,6 +30,16 @@ export default function ChatListScreen({ navigation }: Props) {
     try {
       const data = await fetchConversations(userId);
       setConversations(data);
+      // Eén gebatchte aanvraag voor de hele lijst, niet één per foto -
+      // StorageImage's useSignedUrl() hieronder vindt deze dan al in de
+      // cache (lib/storage.ts) staan zodra elke rij zelf mount. Best-
+      // effort: een mislukte batch (bv. geen netwerk) laat StorageImage
+      // gewoon zelf opnieuw per rij proberen, dus geen catch hier nodig
+      // buiten "niet laten crashen op een reject".
+      getSignedUrls(
+        "profile-photos",
+        data.map((c) => c.otherUser?.photo_url)
+      ).catch(() => {});
     } catch (e) {
       setError(getDataErrorMessage(e));
     } finally {
@@ -70,7 +82,8 @@ export default function ChatListScreen({ navigation }: Props) {
     navigation.navigate("ChatDetail", {
       chatId: conversation.id,
       name: conversation.otherUser?.full_name ?? "Sportmaatje",
-      photo: conversation.otherUser?.photo_url ?? avatarPlaceholder(conversation.otherUser?.id ?? conversation.id),
+      // Rauw doorgeven - zie navigation/types.ts's commentaar bij ChatDetail.photo.
+      photo: conversation.otherUser?.photo_url ?? null,
       otherUserId: conversation.otherUser?.id ?? conversation.id,
     });
   };
@@ -96,7 +109,6 @@ export default function ChatListScreen({ navigation }: Props) {
           }
           renderItem={({ item }) => {
             const name = item.otherUser?.full_name ?? "Sportmaatje";
-            const photo = item.otherUser?.photo_url ?? avatarPlaceholder(item.otherUser?.id ?? item.id);
             const preview = item.lastMessage
               ? item.lastMessage.body || (item.lastMessage.image_url ? "📷 Foto" : "")
               : "Stuur het eerste bericht!";
@@ -104,7 +116,12 @@ export default function ChatListScreen({ navigation }: Props) {
             const isMine = item.lastMessage?.sender_id === session?.user?.id;
             return (
               <Pressable style={styles.row} onPress={() => openConversation(item)}>
-                <Image source={{ uri: photo }} style={styles.avatar} />
+                <StorageImage
+                  bucket="profile-photos"
+                  path={item.otherUser?.photo_url}
+                  placeholderUri={avatarPlaceholder(item.otherUser?.id ?? item.id)}
+                  style={styles.avatar}
+                />
                 <View style={styles.rowBody}>
                   <Text style={styles.name}>{name}</Text>
                   <Text style={styles.preview} numberOfLines={1}>

@@ -26,7 +26,6 @@ import {
   DiscoverDailyStatus,
   Profile,
 } from "@/lib/api";
-import { avatarPlaceholder } from "@/constants/placeholders";
 
 type Props = NativeStackScreenProps<RootStackParamList, "Home">;
 
@@ -163,7 +162,9 @@ export default function HomeScreen({ navigation, route }: Props) {
         navigation.navigate("Match", {
           matchId: result.matchId,
           matchedName: profile.full_name ?? "Sportmaatje",
-          matchedPhoto: profile.photo_url ?? avatarPlaceholder(profile.id),
+          // Rauw doorgeven (geen placeholder-fallback hier) - zie
+          // navigation/types.ts's commentaar bij Match.matchedPhoto.
+          matchedPhoto: profile.photo_url,
           matchedUserId: profile.id,
         });
       }

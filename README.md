@@ -1209,6 +1209,180 @@ en het triggergedrag tegen de echte productiedatabase (alleen tegen een
 lokale nabouw, niet tegen Supabase zelf, waar geen netwerktoegang is
 vanuit deze sandbox).
 
+## Private Storage-buckets (ondertekende links, migratie 0047)
+
+`profile-photos` en `chat-images` waren tot nu toe publieke
+Storage-buckets (`0009_profile_photos_storage.sql`/`0018_chat_images.sql`)
+- elke foto was opvraagbaar door iedereen met de URL, ook zonder in te
+loggen. `supabase/migrations/0047_private_storage.sql` maakt beide
+buckets privé en zet `profiles.avatar_url`/`photo_url` en
+`messages.image_url` om naar het kale opslagpad in plaats van de
+volledige publieke URL - elke foto wordt sindsdien getoond via een
+tijdelijke **ondertekende link** (`createSignedUrl`/`createSignedUrls`).
+
+**Volgorde (belangrijk)**: deze PR (app-code) wordt eerst gemerged en
+getest; `0047_private_storage.sql` draai je zelf pas daarna in de
+Supabase SQL Editor - zie "Handmatige stappen" onderaan deze sectie. De
+app werkt in de tussentijd met zowel de oude volledige publieke URL als
+het nieuwe kale pad (zie punt 3 hieronder), dus er is geen moment waarop
+foto's niet getoond kunnen worden.
+
+**1. `lib/storage.ts`** - de ene plek die weet hoe een opgeslagen waarde
+een daadwerkelijk te tonen link wordt:
+
+- **`getSignedUrl(bucket, waarde)`**/**`getSignedUrls(bucket, waarden[])`**
+  - de laatste gebatcht via `createSignedUrls()`, zodat een hele lijst
+  (Ontdekken-stapel, gespreksoverzicht, meldingencentrum) niet één
+  aanvraag per foto doet. Beide geven `null` terug voor een lege of
+  niet-herleidbare waarde (zie punt 3) of een mislukte aanvraag, nooit een
+  fout die de aanroeper zelf hoeft af te vangen.
+- **Geldigheid**: 1 uur in de UI (`DEFAULT_EXPIRES_IN_SECONDS`), 7 dagen
+  in "Mijn gegevens opvragen" (zie die sectie hieronder - een e-mail wordt
+  niet altijd meteen gelezen).
+- **Sessiebrede geheugen-cache** (module-niveau `Map`, key
+  `"<bucket>:<pad>"`): dezelfde foto krijgt binnen de sessie dezelfde
+  link terug zolang die nog niet bijna verlopen is - dat houdt `Image`'s
+  eigen (native) cache bruikbaar, die immers op de URL-string sleutelt.
+  Zonder dit zou elk scherm dat dezelfde foto toont een andere, vers
+  ondertekende URL krijgen en zou React Native 'm dus telkens opnieuw
+  downloaden.
+- **`useSignedUrl(bucket, waarde)`** (hook) plant zelf een vernieuwing
+  kort vóór het verlopen (5 minuten marge) zolang de component gemonteerd
+  blijft, en geeft tijdens zo'n achtergrond-vernieuwing de laatst bekende
+  link terug (niet eventjes `null`) - anders zou een scherm dat langer
+  open staat dan de geldigheidsduur (bv. een chat) telkens even
+  terugvallen op de placeholder.
+- **`extractStoragePath(bucket, waarde)`**: herleidt een waarde tot het
+  kale pad. Begint de waarde niet met `http`, dan is het al een kaal pad
+  (nieuwe vorm, ná 0047). Begint de waarde wél met `http`, dan wordt
+  gezocht naar `/storage/v1/object/public/<bucket>/` en alles daarna (tot
+  een eventuele `?`) als pad genomen - dat is exact de oude, volledige
+  publieke URL-vorm van vóór 0047. Matcht geen van beide (een externe
+  placeholder-URL, of - voor `posts.image_url`, dat hier bewust nooit
+  doorheen gaat, zie hieronder - een lokale bestands-URI), dan is de
+  waarde niet herleidbaar en komt er een placeholder in beeld.
+
+**2. `<StorageImage>`** (`components/StorageImage.tsx`) - de kant-en-klare
+`<Image>`-variant rond `useSignedUrl()`: `bucket`, `path` (de rauwe
+database-waarde, nullable) en een verplichte `placeholderUri` (meestal
+`avatarPlaceholder(...)`/`sportPhotoPlaceholder(...)`). Toont de
+placeholder zolang de link nog laadt, mislukt, of er simpelweg geen foto
+is - nooit een lege/kapotte afbeelding. Gebruikt op elke plek die een
+profielfoto/avatar (`profile-photos`) of chatafbeelding (`chat-images`)
+toont: `EditProfileScreen`, `ProfileScreen`, `SporterProfileScreen`,
+`SwipeCard`, `PostCard` (alleen de auteursavatar, zie hieronder),
+`ChatListScreen`, `NotificationsScreen`, `MatchScreen`, `ChatDetailScreen`
+(header-avatar én elke verstuurde/ontvangen foto in een berichtbubbel) en
+`MyTrainingsScreen`.
+
+**Navigatie-parameters bevatten voortaan de rauwe waarde, niet een
+vooraf opgeloste URL**: `Match.matchedPhoto` en `ChatDetail.photo`
+(`navigation/types.ts`) zijn nu `string | null` - het rauwe
+`profiles.photo_url`, nooit al vooraf vervangen door
+`avatarPlaceholder(...)`. `HomeScreen`/`ChatListScreen`/
+`NotificationsScreen`/`MatchScreen` geven dit zo door; het ontvangende
+scherm lost het zelf op via `StorageImage`, met zijn eigen placeholder
+(`avatarPlaceholder(otherUserId/matchedUserId)`). Dat houdt de
+sessiebrede signed-URL-cache hierboven bruikbaar - zonder dit zou elk
+scherm in de keten zijn eigen, losse placeholder-beslissing nemen en zou
+een `null` nooit als `null` aankomen.
+
+**3. Uploads slaan het pad op, niet `getPublicUrl()`**:
+`EditProfileScreen.tsx`'s `onPickPhoto()` en `lib/api.ts`'s
+`uploadChatImage()` geven sindsdien het kale opslagpad terug/slaan dat
+op in plaats van een publieke URL. De opruimlogica voor oude
+profielfoto's (zie "Opschonen van bestanden" hierboven) is ongewijzigd -
+die werkt toch al op bestandsnamen binnen een map, niet op volledige
+URL's.
+
+**Bijgevonden, apart gemeld (niet hier aangepakt)**: `posts.image_url`
+bevat in de praktijk een **lokale bestands-URI** van het apparaat waarmee
+de post gemaakt is - `NewPostScreen.tsx`'s `pickImage()` geeft gewoon
+`result.assets[0].uri` (een `file://...`-pad) door aan `createPost()`,
+die dat rechtstreeks in `image_url` opslaat. Er is geen "posts"-bucket en
+er wordt nooit daadwerkelijk geüpload. Dat veld is dus al voor deze PR
+alleen op het makende apparaat zichtbaar, voor niemand anders - een
+al bestaande, losse bug, hier bewust niet opgelost (zie de opdracht).
+`PostCard.tsx`/`SporterProfileScreen.tsx` tonen `post.image_url` daarom
+nog steeds met een kale `<Image>`, bewust NIET via `StorageImage` (dat
+zou proberen er een signed URL voor op te halen bij een bucket die niet
+bestaat, en de huidige - weliswaar beperkte - werking op het eigen
+apparaat alsnog breken). `lib/dataExport.ts` toont voor een post met een
+foto een duidelijke tekst in plaats van de kapotte `file://`-link (zie
+"Mijn gegevens opvragen" hieronder).
+
+**4. "Mijn gegevens opvragen" (`lib/dataExport.ts`)**: de profielfoto en
+elke berichtafbeelding krijgen een ondertekende link met **7 dagen**
+geldigheid (niet de gewone 1 uur - een e-mail wordt niet altijd meteen
+gelezen), in één gebatchte aanroep voor alle berichten van alle matches
+samen. Kon er geen link gegenereerd worden (geen foto, of de aanvraag
+mislukt), dan staat er een duidelijke tekst in plaats van een kapotte
+link. Voor een post met een foto staat er, om de hierboven genoemde
+reden, altijd een duidelijke tekst ("niet beschikbaar als link") in
+plaats van een poging tot een link.
+
+**5. Sentry (`lib/sentry.ts`)**: bevestigd dat de bestaande
+`beforeBreadcrumb`-sanering (zie "Sentry crash-reporting" hieronder) een
+ondertekende link net zo goed treft als de oude publieke URL - de
+querystring (met het `?token=...`) wordt sowieso altijd volledig
+weggegooid (`url.pathname`, nooit `url.search`), en elk UUID-vormig deel
+van het pad zelf (`user_id`/`match_id`) wordt net als voorheen vervangen
+door `:id`. Geen codewijziging nodig, puur geverifieerd (los van de app-
+sandbox, tegen een representatieve `/object/sign/...`-URL met een nep-
+token).
+
+**6. Migratie `0047_private_storage.sql`** (zelf uit te voeren, zie
+hieronder - **niet** meegedraaid vanuit deze PR):
+
+- Zet beide buckets op `public = false`.
+- Vervangt de twee publieke SELECT-policies: `profile-photos` door een
+  policy voor elke ingelogde gebruiker (`authenticated`, niet `anon`) -
+  elke ingelogde gebruiker mocht het basisprofiel van elke andere
+  gebruiker al zien (Ontdekken/profielen); `chat-images` door exact
+  dezelfde voorwaarde als de al bestaande insert/delete-policies daarop
+  (alleen de twee deelnemers van het match in het pad).
+- Zet bestaande volledige publieke URL's in `profiles.avatar_url`/
+  `photo_url` en `messages.image_url` (en, voor de volledigheid,
+  `posts.image_url` áls die toevallig op zo'n URL lijkt - in de praktijk
+  een no-op, zie hierboven) om naar het kale pad - idempotent, een al
+  omgezette rij wordt bij een herhaalde run met rust gelaten.
+- `0001_init.sql` is bewust NIET aangepast - deze migratie is de bron van
+  waarheid voor de privé-buckets.
+
+**Handmatige stappen die jij zelf moet zetten** (in deze volgorde):
+
+1. Merge en test deze PR eerst (de app werkt dankzij `extractStoragePath()`
+   met zowel de oude als de nieuwe vorm).
+2. Plak daarna `supabase/migrations/0047_private_storage.sql` in de
+   Supabase **SQL Editor** (één los uitvoerbaar script, geen Edge
+   Function nodig voor dit punt). De migratie bevat zijn eigen
+   verificatiequeries en een zelfcontrole.
+3. Controleer dat een oude, publieke URL (bv. uit een eerder
+   geopende/gedeelde link, of browserhistorie) na deze migratie
+   **niet meer werkt** - ook niet in een privévenster (zie het testplan
+   in de PR-beschrijving).
+
+**Getest**: lokaal tegen een losse Postgres 16-database (stub-schema met
+`storage.buckets`/`storage.objects`/een eigen `storage.foldername()`,
+dezelfde policies als 0009/0018 vóór de migratie). Bevestigd: beide
+buckets staan op `public = false` ná de migratie; de oude publieke
+SELECT-policies bestaan niet meer; een volledige publieke URL in
+`profiles.avatar_url`/`photo_url`/`messages.image_url` wordt correct
+omgezet naar het kale pad, een lokale bestands-URI in `posts.image_url`
+blijft ongemoeid; de migratie is twee keer achter elkaar gedraaid zonder
+fouten (idempotentie, inclusief het "policy bestaat al"-scenario bij een
+herhaalde run). Rechten functioneel getest met drie rollen/sessies: een
+niet-ingelogde rol (`anon`) ziet geen enkele rij in `storage.objects` in
+geen van beide buckets; een ingelogde match-deelnemer ziet zowel zijn
+eigen profielfoto-rij als de chatafbeelding van zijn match; een andere
+ingelogde gebruiker (geen match-deelnemer) ziet wél de profielfoto-rij
+(toegestaan, elke ingelogde gebruiker) maar niet de chatafbeelding-rij
+(terecht geweigerd). `npx tsc --noEmit` is schoon. **Niet getest**: de
+daadwerkelijke `createSignedUrl`/`createSignedUrls`-aanroep tegen een
+echte Supabase-project (geen netwerktoegang tot Supabase vanuit deze
+sandbox) en de migratie tegen de echte productiedatabase - alleen tegen
+een lokale nabouw.
+
 ## Pushmeldingen (Expo Notifications)
 
 Na inloggen/registreren vraagt de app om toestemming voor pushmeldingen

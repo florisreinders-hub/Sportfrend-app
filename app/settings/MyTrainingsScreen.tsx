@@ -1,5 +1,5 @@
 import React, { useCallback, useState } from "react";
-import { ActivityIndicator, Alert, Image, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Alert, ScrollView, StyleSheet, Text, View } from "react-native";
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { useFocusEffect } from "@react-navigation/native";
 import { RootStackParamList } from "@/navigation/types";
@@ -7,9 +7,11 @@ import { ScreenContainer } from "@/components/ScreenContainer";
 import { DetailHeader } from "@/components/DetailHeader";
 import { BottomNav, useBottomNavHeight } from "@/components/BottomNav";
 import { TrainingCard } from "@/components/TrainingCard";
+import { StorageImage } from "@/components/StorageImage";
 import { colors, fonts, fontSizes, spacing } from "@/constants/theme";
 import { useAuth } from "@/lib/AuthContext";
 import { fetchMyAcceptedTrainings, getDataErrorMessage, TrainingWithMatch } from "@/lib/api";
+import { avatarPlaceholder } from "@/constants/placeholders";
 
 type Props = NativeStackScreenProps<RootStackParamList, "MyTrainings">;
 
@@ -58,7 +60,12 @@ export default function MyTrainingsScreen({ navigation }: Props) {
     return (
       <View key={training.id} style={styles.item}>
         <View style={styles.partnerRow}>
-          <Image source={{ uri: other?.photo_url || other?.avatar_url || undefined }} style={styles.partnerAvatar} />
+          <StorageImage
+            bucket="profile-photos"
+            path={other?.photo_url || other?.avatar_url}
+            placeholderUri={avatarPlaceholder(other?.id ?? training.id)}
+            style={styles.partnerAvatar}
+          />
           <Text style={styles.partnerName}>{other?.full_name ?? "Sportmaatje"}</Text>
         </View>
         <TrainingCard training={training} viewerId={userId ?? ""} otherName={other?.full_name ?? "je sportmaatje"} />

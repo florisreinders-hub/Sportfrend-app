@@ -1,5 +1,5 @@
 import React, { useCallback, useState } from "react";
-import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { useFocusEffect } from "@react-navigation/native";
 import { Ionicons } from "@expo/vector-icons";
@@ -7,6 +7,7 @@ import { RootStackParamList } from "@/navigation/types";
 import { ScreenContainer } from "@/components/ScreenContainer";
 import { TopBar } from "@/components/TopBar";
 import { BottomNav } from "@/components/BottomNav";
+import { StorageImage } from "@/components/StorageImage";
 import { colors, fonts, fontSizes, radii, spacing } from "@/constants/theme";
 import { useAuth } from "@/lib/AuthContext";
 import { supabase } from "@/lib/supabase";
@@ -58,8 +59,10 @@ export default function ProfileScreen({ navigation }: Props) {
           </Pressable>
 
           <View style={styles.headerRow}>
-            <Image
-              source={{ uri: profile?.photo_url ?? sportPhotoPlaceholder(session?.user?.id ?? "me") }}
+            <StorageImage
+              bucket="profile-photos"
+              path={profile?.photo_url}
+              placeholderUri={sportPhotoPlaceholder(session?.user?.id ?? "me")}
               style={styles.photo}
             />
             <View>
@@ -79,8 +82,10 @@ export default function ProfileScreen({ navigation }: Props) {
           <Text style={styles.sectionTitle}>BERICHTEN</Text>
           <View style={styles.postCard}>
             <View style={styles.postHeader}>
-              <Image
-                source={{ uri: profile?.avatar_url ?? avatarPlaceholder(session?.user?.id ?? "me") }}
+              <StorageImage
+                bucket="profile-photos"
+                path={profile?.avatar_url}
+                placeholderUri={avatarPlaceholder(session?.user?.id ?? "me")}
                 style={styles.avatar}
               />
               <Text style={styles.postAuthor}>{profile?.full_name ?? "Jouw naam"}</Text>

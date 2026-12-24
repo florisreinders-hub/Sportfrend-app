@@ -1,4 +1,5 @@
 import { supabase } from "./supabase";
+import { getSignedUrl, getSignedUrls } from "./storage";
 import {
   fetchConnections,
   fetchMessages,
@@ -46,8 +47,25 @@ export type DataExportMatch = {
   messages: Message[];
 };
 
+/** 7 dagen - lang genoeg om "Mijn gegevens opvragen" ook als e-mail (via send-data-export-email) nog even bruikbaar te laten zijn, zonder de gewone 1-uurs UI-links te gebruiken (die zouden tegen de tijd dat iemand de e-mail leest allang verlopen zijn). */
+const EXPORT_LINK_EXPIRES_IN_SECONDS = 60 * 60 * 24 * 7;
+
 export type DataExportResult = {
   profile: Profile | null;
+  /**
+   * Ondertekende link (7 dagen) voor `profile.photo_url`, of `null` als er
+   * geen profielfoto is of de link niet opgehaald kon worden -
+   * `formatDataExportText()` toont in dat laatste geval een duidelijke
+   * tekst in plaats van een kapotte/oude publieke URL (privacyverklaring
+   * v4, 0047_private_storage.sql - zie lib/storage.ts).
+   */
+  profilePhotoSignedUrl: string | null;
+  /**
+   * Ondertekende link (7 dagen) per bericht-ID dat een `image_url` heeft -
+   * zie `profilePhotoSignedUrl` hierboven voor dezelfde reden. In één
+   * gebatchte aanroep opgehaald voor alle matches samen, niet per bericht.
+   */
+  messageImageSignedUrls: Record<string, string | null>;
   /** Fetched separately, same reasoning as `location` below: terms_accepted_at isn't part of PROFILE_COLUMNS (that constant is also used to read *other* users' profiles, and this is account-owner-only metadata, not something to expose there). */
   termsAcceptedAt: string | null;
   /**
@@ -118,8 +136,32 @@ export async function fetchDataExport(userId: string): Promise<DataExportResult>
     }))
   );
 
+  const profile = profileResult.data as Profile | null;
+
+  // Privacyverklaring v4 (0047_private_storage.sql): profile.photo_url en
+  // elk messages.image_url zijn nu een opslagpad, geen publieke URL meer -
+  // hier al omgezet naar een (7 dagen geldige) ondertekende link, zodat
+  // formatDataExportText() zelf synchroon kan blijven en nooit een kapotte
+  // link in de tekst zet. Alle berichtafbeeldingen van alle matches samen
+  // in één gebatchte aanroep, niet één per bericht.
+  const allMessages = matches.flatMap((m) => m.messages);
+  const [profilePhotoSignedUrl, messageImageSignedUrlList] = await Promise.all([
+    getSignedUrl("profile-photos", profile?.photo_url, EXPORT_LINK_EXPIRES_IN_SECONDS),
+    getSignedUrls(
+      "chat-images",
+      allMessages.map((m) => m.image_url),
+      EXPORT_LINK_EXPIRES_IN_SECONDS
+    ),
+  ]);
+  const messageImageSignedUrls: Record<string, string | null> = {};
+  allMessages.forEach((m, i) => {
+    if (m.image_url) messageImageSignedUrls[m.id] = messageImageSignedUrlList[i];
+  });
+
   return {
-    profile: profileResult.data as Profile | null,
+    profile,
+    profilePhotoSignedUrl,
+    messageImageSignedUrls,
     termsAcceptedAt: (termsResult.data as { terms_accepted_at: string | null } | null)?.terms_accepted_at ?? null,
     location,
     matches,
@@ -169,7 +211,13 @@ export function formatDataExportText(data: DataExportResult, userId: string, use
     lines.push(`Stad: ${p.city ?? "-"}`);
     lines.push(`Locatiecoördinaten: ${data.location.latitude ?? "-"}, ${data.location.longitude ?? "-"}`);
     lines.push(`Zoekstraal: ${p.search_radius_km ?? "-"} km`);
-    lines.push(`Profielfoto-URL: ${p.photo_url ?? "-"}`);
+    lines.push(
+      `Profielfoto: ${
+        !p.photo_url
+          ? "geen profielfoto ingesteld"
+          : (data.profilePhotoSignedUrl ?? "kon geen link genereren - bekijk je profielfoto in de app onder Instellingen")
+      } (link 7 dagen geldig vanaf het moment dat je dit overzicht opvroeg)`
+    );
     lines.push(`Profiel zichtbaar in Ontdekken: ${(p as any).profile_visible === false ? "Nee" : "Ja"}`);
     lines.push(`Pushmeldingen aan: ${(p as any).push_notifications_enabled === false ? "Nee" : "Ja"}`);
     lines.push(`Beschikbaarheid (gebruikt voor "Slimme beschikbaarheids match"): ${formatAvailabilityDays((p as any).availability_days ?? [])}`);
@@ -191,6 +239,10 @@ export function formatDataExportText(data: DataExportResult, userId: string, use
       m.messages.forEach((msg) => {
         const who = msg.sender_id === userId ? "Jij" : m.otherUser?.full_name ?? "Zij/hij";
         lines.push(`  [${dateFmt(msg.created_at)}] ${who}: ${msg.body}`);
+        if (msg.image_url) {
+          const signed = data.messageImageSignedUrls[msg.id];
+          lines.push(`    Foto: ${signed ?? "kon geen link genereren - bekijk dit bericht in de app"} (link 7 dagen geldig)`);
+        }
       });
     }
   });
@@ -204,7 +256,14 @@ export function formatDataExportText(data: DataExportResult, userId: string, use
     lines.push(`- [${dateFmt(post.created_at)}] ${post.body}`);
     if (post.sport) lines.push(`  Sport: ${post.sport}`);
     if (post.event_date) lines.push(`  Datum: ${post.event_date}`);
-    if (post.image_url) lines.push(`  Foto: ${post.image_url}`);
+    // post.image_url is een bekende, losse bug: NewPostScreen.tsx uploadt
+    // de gekozen foto nooit echt naar Storage, dus dit is een lokale
+    // bestands-URI van het apparaat waarmee de post gemaakt is - geen
+    // ondertekende link te genereren (geen opslagpad) en in de praktijk
+    // ook niet bruikbaar in de app zelf op een ander apparaat. Nooit
+    // onvertaald tonen (dat zou een kapotte `file://`-link in de export
+    // zetten).
+    if (post.image_url) lines.push("  Foto: toegevoegd, maar niet beschikbaar als link (bekende beperking, zie README.md)");
     lines.push(`  Likes: ${post.post_likes?.length ?? 0}`);
   });
   lines.push("");

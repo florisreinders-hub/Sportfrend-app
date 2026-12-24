@@ -4,6 +4,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { colors, fonts, fontSizes, radii, spacing } from "@/constants/theme";
 import { formatEventDateTime } from "@/lib/api";
 import { avatarPlaceholder } from "@/constants/placeholders";
+import { StorageImage } from "@/components/StorageImage";
 
 type Props = {
   post: any;
@@ -30,7 +31,12 @@ export function PostCard({ post, currentUserId, onToggleLike, onDelete }: Props)
   return (
     <View style={styles.postCard}>
       <View style={styles.postHeader}>
-        <Image source={{ uri: post.author?.avatar_url ?? avatarPlaceholder(post.author_id) }} style={styles.avatar} />
+        <StorageImage
+          bucket="profile-photos"
+          path={post.author?.avatar_url}
+          placeholderUri={avatarPlaceholder(post.author_id)}
+          style={styles.avatar}
+        />
         <Text style={styles.postAuthor}>{post.author?.full_name ?? "Sportmaatje"}</Text>
         {isOwnPost && onDelete ? (
           <Pressable onPress={onPressDelete} hitSlop={8} style={styles.deleteButton}>
@@ -39,6 +45,10 @@ export function PostCard({ post, currentUserId, onToggleLike, onDelete }: Props)
         ) : null}
       </View>
       <Text style={styles.postBody}>{post.body}</Text>
+      {/* post.image_url is een lokale bestands-URI, geen Storage-pad
+          (NewPostScreen.tsx uploadt nooit echt - al bestaande, los
+          gemelde bug, zie PR-beschrijving) - bewust NIET via
+          StorageImage, dat zou hem alsnog (anders) stuk maken. */}
       {post.image_url ? <Image source={{ uri: post.image_url }} style={styles.postImage} /> : null}
       {post.sport || when ? (
         <View style={styles.meta}>

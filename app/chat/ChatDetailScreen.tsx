@@ -3,7 +3,6 @@ import {
   ActivityIndicator,
   Alert,
   FlatList,
-  Image,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -18,6 +17,8 @@ import { Ionicons } from "@expo/vector-icons";
 import { RootStackParamList } from "@/navigation/types";
 import { ScreenContainer } from "@/components/ScreenContainer";
 import { Input } from "@/components/Input";
+import { StorageImage } from "@/components/StorageImage";
+import { avatarPlaceholder, sportPhotoPlaceholder } from "@/constants/placeholders";
 import { colors, fonts, fontSizes, radii, spacing } from "@/constants/theme";
 import { useAuth } from "@/lib/AuthContext";
 import { supabase } from "@/lib/supabase";
@@ -256,8 +257,8 @@ export default function ChatDetailScreen({ route, navigation }: Props) {
 
     setUploadingImage(true);
     try {
-      const imageUrl = await uploadChatImage(chatId, session.user.id, result.assets[0].uri);
-      const inserted = await sendMessage(chatId, session.user.id, draft.trim(), imageUrl);
+      const imagePath = await uploadChatImage(chatId, session.user.id, result.assets[0].uri);
+      const inserted = await sendMessage(chatId, session.user.id, draft.trim(), imagePath);
       setMessages((prev) => (prev.some((m) => m.id === inserted.id) ? prev : [...prev, inserted]));
       setDraft("");
     } catch (e) {
@@ -309,7 +310,12 @@ export default function ChatDetailScreen({ route, navigation }: Props) {
           onPress={() => navigation.navigate("SporterProfile", { sporterId: otherUserId })}
           hitSlop={4}
         >
-          <Image source={{ uri: photo }} style={styles.avatar} />
+          <StorageImage
+            bucket="profile-photos"
+            path={photo}
+            placeholderUri={avatarPlaceholder(otherUserId)}
+            style={styles.avatar}
+          />
           <Text style={styles.name}>{name}</Text>
         </Pressable>
         <View style={{ flex: 1 }} />
@@ -363,7 +369,13 @@ export default function ChatDetailScreen({ route, navigation }: Props) {
               return (
                 <View style={[styles.bubble, isMine ? styles.bubbleMine : styles.bubbleTheirs]}>
                   {message.image_url ? (
-                    <Image source={{ uri: message.image_url }} style={styles.bubbleImage} resizeMode="cover" />
+                    <StorageImage
+                      bucket="chat-images"
+                      path={message.image_url}
+                      placeholderUri={sportPhotoPlaceholder(message.id)}
+                      style={styles.bubbleImage}
+                      resizeMode="cover"
+                    />
                   ) : null}
                   {message.body ? <Text style={styles.bubbleText}>{message.body}</Text> : null}
                   <Text style={[styles.bubbleTime, isMine ? styles.bubbleTimeMine : styles.bubbleTimeTheirs]}>

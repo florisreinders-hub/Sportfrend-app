@@ -2,7 +2,6 @@ import React, { useEffect, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
-  Image,
   KeyboardAvoidingView,
   Pressable,
   ScrollView,
@@ -26,6 +25,7 @@ import { useAuth } from "@/lib/AuthContext";
 import { supabase } from "@/lib/supabase";
 import { getDataErrorMessage, PROFILE_COLUMNS, Profile } from "@/lib/api";
 import { sportPhotoPlaceholder } from "@/constants/placeholders";
+import { StorageImage } from "@/components/StorageImage";
 import { checkContentFilter, showContentFilterBlockedAlert } from "@/lib/contentFilter";
 
 type Props = NativeStackScreenProps<RootStackParamList, "EditProfile">;
@@ -106,8 +106,12 @@ export default function EditProfileScreen({ navigation }: Props) {
         .upload(path, arrayBuffer, { contentType, upsert: true });
       if (uploadError) throw uploadError;
 
-      const { data: publicUrlData } = supabase.storage.from("profile-photos").getPublicUrl(path);
-      setPhotoUrl(publicUrlData.publicUrl);
+      // Privacyverklaring v4 (0047_private_storage.sql): sla het opslagpad
+      // op, niet een publieke URL - de bucket is privé, dus getPublicUrl()
+      // zou toch geen bruikbare link meer geven. lib/storage.ts's
+      // StorageImage/getSignedUrl() zetten dit pad om in een tijdelijke,
+      // ondertekende link zodra het ergens getoond moet worden.
+      setPhotoUrl(path);
 
       // Privacyverklaring v4: oude profielfoto's niet onnodig laten
       // staan. Pas NU opruimen, niet vóór de upload hierboven - zo blijft
@@ -176,8 +180,10 @@ export default function EditProfileScreen({ navigation }: Props) {
           <ScrollView contentContainerStyle={styles.content}>
             <View style={styles.headerRow}>
               <Pressable onPress={onPickPhoto} disabled={uploadingPhoto} style={styles.photoWrap}>
-                <Image
-                  source={{ uri: photoUrl ?? sportPhotoPlaceholder(session?.user?.id ?? "me") }}
+                <StorageImage
+                  bucket="profile-photos"
+                  path={photoUrl}
+                  placeholderUri={sportPhotoPlaceholder(session?.user?.id ?? "me")}
                   style={styles.photo}
                 />
                 <View style={styles.photoEditBadge}>
