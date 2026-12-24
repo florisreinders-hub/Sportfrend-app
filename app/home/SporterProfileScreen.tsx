@@ -6,6 +6,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { RootStackParamList } from "@/navigation/types";
 import { ScreenContainer } from "@/components/ScreenContainer";
 import { BottomNav } from "@/components/BottomNav";
+import { StorageImage } from "@/components/StorageImage";
 import { colors, fonts, fontSizes, radii, spacing } from "@/constants/theme";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/lib/AuthContext";
@@ -186,8 +187,10 @@ export default function SporterProfileScreen({ route, navigation }: Props) {
       ) : (
         <ScrollView contentContainerStyle={styles.content}>
           <View style={styles.headerRow}>
-            <Image
-              source={{ uri: profile?.photo_url ?? sportPhotoPlaceholder(sporterId) }}
+            <StorageImage
+              bucket="profile-photos"
+              path={profile?.photo_url}
+              placeholderUri={sportPhotoPlaceholder(sporterId)}
               style={styles.photo}
             />
             <View>
@@ -213,13 +216,19 @@ export default function SporterProfileScreen({ route, navigation }: Props) {
               return (
                 <View key={post.id} style={styles.postCard}>
                   <View style={styles.postHeader}>
-                    <Image
-                      source={{ uri: post.author?.avatar_url ?? avatarPlaceholder(sporterId) }}
+                    <StorageImage
+                      bucket="profile-photos"
+                      path={post.author?.avatar_url}
+                      placeholderUri={avatarPlaceholder(sporterId)}
                       style={styles.avatar}
                     />
                     <Text style={styles.postAuthor}>{profile?.full_name ?? "Sportmaatje"}</Text>
                   </View>
                   <Text style={styles.postBody}>{post.body}</Text>
+                  {/* post.image_url is een lokale bestands-URI, geen Storage-pad
+                      (NewPostScreen.tsx uploadt nooit echt - al bestaande, los
+                      gemelde bug, zie PR-beschrijving) - bewust NIET via
+                      StorageImage, dat zou hem alsnog (anders) stuk maken. */}
                   {post.image_url ? <Image source={{ uri: post.image_url }} style={styles.postImage} /> : null}
                   {post.sport || when ? (
                     <View style={styles.meta}>

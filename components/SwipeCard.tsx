@@ -1,8 +1,9 @@
 import React, { useRef } from "react";
-import { Animated, Image, PanResponder, StyleSheet, Text, View, Dimensions } from "react-native";
+import { Animated, PanResponder, StyleSheet, Text, View, Dimensions } from "react-native";
 import { fonts, fontSizes, radii, spacing } from "@/constants/theme";
 import { calculateAge, Profile } from "@/lib/api";
 import { sportPhotoPlaceholder } from "@/constants/placeholders";
+import { StorageImage } from "@/components/StorageImage";
 
 const SCREEN_WIDTH = Dimensions.get("window").width;
 const SWIPE_THRESHOLD = SCREEN_WIDTH * 0.28;
@@ -68,8 +69,10 @@ export function SwipeCard({ profile, onSwiped, isTop }: Props) {
       {...(isTop ? panResponder.panHandlers : {})}
     >
       <View style={styles.pressable}>
-        <Image
-          source={{ uri: profile.photo_url ?? sportPhotoPlaceholder(profile.id) }}
+        <StorageImage
+          bucket="profile-photos"
+          path={profile.photo_url}
+          placeholderUri={sportPhotoPlaceholder(profile.id)}
           style={styles.photo}
         />
         <View style={styles.overlay}>

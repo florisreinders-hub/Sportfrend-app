@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Animated, Image, KeyboardAvoidingView, StyleSheet, Text, View } from "react-native";
+import { Animated, KeyboardAvoidingView, StyleSheet, Text, View } from "react-native";
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { Ionicons } from "@expo/vector-icons";
 import { RootStackParamList } from "@/navigation/types";
@@ -8,10 +8,12 @@ import { TopBar } from "@/components/TopBar";
 import { BottomNav, useBottomNavHeight } from "@/components/BottomNav";
 import { Input } from "@/components/Input";
 import { Button } from "@/components/Button";
+import { StorageImage } from "@/components/StorageImage";
 import { colors, fonts, fontSizes, radii, spacing } from "@/constants/theme";
 import { useAuth } from "@/lib/AuthContext";
 import { getDataErrorMessage, sendMessage } from "@/lib/api";
 import { checkContentFilter, showContentFilterBlockedAlert } from "@/lib/contentFilter";
+import { avatarPlaceholder } from "@/constants/placeholders";
 
 type Props = NativeStackScreenProps<RootStackParamList, "Match">;
 
@@ -67,7 +69,12 @@ export default function MatchScreen({ route, navigation }: Props) {
       <TopBar />
       <KeyboardAvoidingView style={styles.flex} behavior="padding">
         <View style={styles.photoWrap}>
-          <Image source={{ uri: matchedPhoto }} style={styles.photo} />
+          <StorageImage
+            bucket="profile-photos"
+            path={matchedPhoto}
+            placeholderUri={avatarPlaceholder(matchedUserId)}
+            style={styles.photo}
+          />
           <Animated.View
             style={[styles.banner, { opacity: bannerOpacity, transform: [{ scale: bannerScale }] }]}
           >

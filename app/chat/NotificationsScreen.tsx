@@ -1,5 +1,5 @@
 import React, { useCallback, useState } from "react";
-import { ActivityIndicator, FlatList, Image, Pressable, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View } from "react-native";
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { useFocusEffect } from "@react-navigation/native";
 import { Ionicons } from "@expo/vector-icons";
@@ -7,10 +7,12 @@ import { RootStackParamList } from "@/navigation/types";
 import { ScreenContainer } from "@/components/ScreenContainer";
 import { TopBar } from "@/components/TopBar";
 import { BottomNav } from "@/components/BottomNav";
+import { StorageImage } from "@/components/StorageImage";
 import { colors, fonts, fontSizes, spacing } from "@/constants/theme";
 import { useAuth } from "@/lib/AuthContext";
 import { AppNotification, fetchNotifications, formatConversationTimestamp, getDataErrorMessage, markNotificationRead } from "@/lib/api";
 import { avatarPlaceholder } from "@/constants/placeholders";
+import { getSignedUrls } from "@/lib/storage";
 
 type Props = NativeStackScreenProps<RootStackParamList, "Notifications">;
 
@@ -57,7 +59,14 @@ export default function NotificationsScreen({ navigation }: Props) {
     setLoading(true);
     setError(null);
     try {
-      setNotifications(await fetchNotifications(userId));
+      const data = await fetchNotifications(userId);
+      setNotifications(data);
+      // Eén gebatchte aanvraag voor de hele lijst - zie ChatListScreen.tsx's
+      // zelfde aanpak voor de precieze reden.
+      getSignedUrls(
+        "profile-photos",
+        data.map((n) => n.otherUser?.photo_url)
+      ).catch(() => {});
     } catch (e) {
       setError(getDataErrorMessage(e));
     } finally {
@@ -97,7 +106,8 @@ export default function NotificationsScreen({ navigation }: Props) {
     navigation.navigate("ChatDetail", {
       chatId: notification.reference_id,
       name: notification.otherUser.full_name ?? "Sportmaatje",
-      photo: notification.otherUser.photo_url ?? avatarPlaceholder(notification.otherUser.id),
+      // Rauw doorgeven - zie navigation/types.ts's commentaar bij ChatDetail.photo.
+      photo: notification.otherUser.photo_url,
       otherUserId: notification.otherUser.id,
     });
   };
@@ -127,8 +137,10 @@ export default function NotificationsScreen({ navigation }: Props) {
                   <Ionicons name={iconForNotification(item.type)} size={22} color={colors.primaryDark} />
                 </View>
               ) : (
-                <Image
-                  source={{ uri: item.otherUser?.photo_url ?? avatarPlaceholder(item.otherUser?.id ?? item.id) }}
+                <StorageImage
+                  bucket="profile-photos"
+                  path={item.otherUser?.photo_url}
+                  placeholderUri={avatarPlaceholder(item.otherUser?.id ?? item.id)}
                   style={styles.avatar}
                 />
               )}
