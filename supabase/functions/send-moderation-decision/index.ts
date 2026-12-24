@@ -116,6 +116,18 @@ export function contentTypeText(contentType: string | null): string | null {
   return null;
 }
 
+// Eén zin met de einddatum, alleen bij 'beperking'/'schorsing' en alleen
+// wanneer loopt_tot gezet is (0049_moderation_enforcement.sql -
+// loopt_tot null = onbepaald, wat duur_omschrijving zelf al noemt, dus
+// daarvoor is geen aparte zin nodig). actie is hier bewust een losse
+// parameter (niet afgeleid uit duurOmschrijving) zodat dit ook werkt
+// zonder afhankelijk te zijn van de exacte duur_omschrijving-tekst.
+export function loopsTotText(actie: string, loopTot: string | null, formatter: Intl.DateTimeFormat): string | null {
+  if (actie !== "beperking" && actie !== "schorsing") return null;
+  if (!loopTot) return null;
+  return `Deze maatregel loopt tot ${formatter.format(new Date(loopTot))}.`;
+}
+
 export function buildDecisionEmailHtml(params: {
   actieLabel: string;
   redenCategorie: string;
@@ -128,6 +140,8 @@ export function buildDecisionEmailHtml(params: {
   createdAtFormatted: string;
   /** Resultaat van contentTypeText() hierboven - null laat de regel weg. NOOIT de inhoud zelf, alleen het type. */
   contentTypeText: string | null;
+  /** Resultaat van loopsTotText() hierboven - null laat de zin weg (geen beperking/schorsing, of onbepaalde duur). */
+  loopsTotText: string | null;
 }): string {
   const {
     actieLabel,
@@ -139,6 +153,7 @@ export function buildDecisionEmailHtml(params: {
     duurOmschrijving,
     createdAtFormatted,
     contentTypeText: contentTypeTextValue,
+    loopsTotText: loopsTotTextValue,
   } = params;
   return `
     <p>Beste gebruiker,</p>
@@ -152,7 +167,7 @@ export function buildDecisionEmailHtml(params: {
     <p><strong>Is deze beslissing (deels) automatisch genomen?</strong>
     ${automatischBeslist ? "Ja, (mede) door een geautomatiseerd systeem." : "Nee, een medewerker heeft dit persoonlijk beoordeeld."}</p>
     <p><strong>Grondslag:</strong> deze beslissing is gebaseerd op ${escapeHtml(grondslagText)}.</p>
-    ${duurOmschrijving ? `<p><strong>Duur en reikwijdte:</strong> ${escapeHtml(duurOmschrijving)}.</p>` : ""}
+    ${duurOmschrijving ? `<p><strong>Duur en reikwijdte:</strong> ${escapeHtml(duurOmschrijving)}.${loopsTotTextValue ? ` ${escapeHtml(loopsTotTextValue)}` : ""}</p>` : ""}
     <p><strong>Ben je het er niet mee eens?</strong> Je kunt binnen ${OBJECTION_WINDOW_MONTHS} maanden na deze
     beslissing bezwaar maken door te mailen naar
     <a href="mailto:${SUPPORT_INBOX}">${SUPPORT_INBOX}</a>. Je kunt in plaats daarvan, of daarnaast, ook altijd
@@ -217,7 +232,7 @@ if (import.meta.main) {
         .from("moderation_actions")
         .select(
           "id, report_id, target_user_id, actie, reden_categorie, toelichting_feiten, grondslag, automatisch_beslist, " +
-            "uitzondering_geen_motivering, duur_omschrijving, motivering_verstuurd_at, created_at, content_type"
+            "uitzondering_geen_motivering, duur_omschrijving, motivering_verstuurd_at, created_at, content_type, loopt_tot"
         )
         .eq("id", actionId)
         .maybeSingle();
@@ -271,6 +286,7 @@ if (import.meta.main) {
             duurOmschrijving: action.duur_omschrijving,
             createdAtFormatted,
             contentTypeText: contentTypeText(action.content_type),
+            loopsTotText: loopsTotText(action.actie, action.loopt_tot, DATE_FORMATTER),
           }),
         }),
       });

@@ -22,7 +22,13 @@ type Props = NativeStackScreenProps<RootStackParamList, "NewPost">;
 const POST_SPORT_OPTIONS = SPORT_OPTIONS.filter((o) => o.value !== null);
 
 export default function NewPostScreen({ navigation, route }: Props) {
-  const { session } = useAuth();
+  const { session, moderationStatus, refreshModerationStatus } = useAuth();
+  // 'beperking' blokkeert ook het plaatsen van prikbordberichten
+  // (0049_moderation_enforcement.sql).
+  const isRestricted = moderationStatus?.actie === "beperking";
+  const restrictedUntilLabel = moderationStatus?.loopt_tot
+    ? new Date(moderationStatus.loopt_tot).toLocaleString("nl-NL", { dateStyle: "long", timeStyle: "short" })
+    : "nader order";
   const [body, setBody] = useState("");
   const [imageUri, setImageUri] = useState<string | null>(null);
   const [sport, setSport] = useState<string | null>(null);
@@ -48,7 +54,7 @@ export default function NewPostScreen({ navigation, route }: Props) {
   };
 
   const onPost = async () => {
-    if (!body.trim() || !session?.user || posting) return;
+    if (!body.trim() || !session?.user || posting || isRestricted) return;
     const flagged = await checkContentFilter(body);
     if (flagged.length > 0) {
       showContentFilterBlockedAlert("bericht", "geplaatst", flagged);
@@ -65,6 +71,10 @@ export default function NewPostScreen({ navigation, route }: Props) {
       });
       navigation.goBack();
     } catch (e) {
+      // MD001 (0049_moderation_enforcement.sql) - zie ChatDetailScreen.tsx's
+      // onSend() voor dezelfde redenering: puur een vangnet, de database
+      // wijst dit sowieso al af.
+      if ((e as { code?: string })?.code === "MD001") refreshModerationStatus();
       setError(getDataErrorMessage(e));
     } finally {
       setPosting(false);
@@ -82,11 +92,19 @@ export default function NewPostScreen({ navigation, route }: Props) {
 
       <KeyboardAvoidingView style={styles.flex} behavior="padding">
         <ScrollView keyboardShouldPersistTaps="handled">
+          {isRestricted ? (
+            <View style={styles.restrictedBanner}>
+              <Ionicons name="lock-closed-outline" size={16} color={colors.danger} />
+              <Text style={styles.restrictedBannerText}>Je kunt tot {restrictedUntilLabel} geen prikbordberichten plaatsen.</Text>
+            </View>
+          ) : null}
+
           <Input
-            placeholder="Wie heeft zin om te padellen dit weekend?"
+            placeholder={isRestricted ? "Plaatsen is nu niet mogelijk" : "Wie heeft zin om te padellen dit weekend?"}
             value={body}
             onChangeText={setBody}
             multiline
+            editable={!isRestricted}
             style={styles.bodyInput}
           />
 
@@ -116,7 +134,7 @@ export default function NewPostScreen({ navigation, route }: Props) {
 
           {error ? <Text style={styles.error}>{error}</Text> : null}
 
-          <Button label="Plaatsen" onPress={onPost} loading={posting} disabled={!body.trim()} style={styles.cta} />
+          <Button label="Plaatsen" onPress={onPost} loading={posting} disabled={!body.trim() || isRestricted} style={styles.cta} />
         </ScrollView>
       </KeyboardAvoidingView>
 
@@ -155,6 +173,22 @@ const styles = StyleSheet.create({
     fontFamily: fonts.body,
     fontSize: fontSizes.md,
     color: colors.black,
+  },
+  restrictedBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.xs,
+    marginHorizontal: spacing.md,
+    marginBottom: spacing.sm,
+    padding: spacing.sm,
+    backgroundColor: colors.surface,
+    borderRadius: radii.sm,
+  },
+  restrictedBannerText: {
+    flex: 1,
+    fontFamily: fonts.bodyMedium,
+    fontSize: fontSizes.xs,
+    color: colors.danger,
   },
   bodyInput: {
     marginHorizontal: spacing.md,

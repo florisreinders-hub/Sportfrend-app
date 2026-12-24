@@ -10,20 +10,24 @@ import {
   MODERATION_ACTIE_OPTIONS,
   MODERATION_DURATION_HINT,
   MODERATION_DURATION_LABEL,
-  MODERATION_DURATION_MAX_LENGTH,
-  MODERATION_DURATION_PLACEHOLDER,
+  MODERATION_DURATION_OPTIONS,
   MODERATION_EXCEPTION_CHECKBOX_LABEL,
   MODERATION_EXCEPTION_EXPLANATION,
   MODERATION_FACTS_HINT,
   MODERATION_GRONDSLAG_HINT,
+  MODERATION_GRONDSLAG_OPTIONS,
+  moderationDurationText,
 } from "@/constants/moderationTexts";
 import {
+  applyModerationAction,
   getDataErrorMessage,
+  markModerationActionExecuted,
   ModerationAction,
   ModerationActionType,
   recordModerationAction,
   sendModerationDecisionEmail,
 } from "@/lib/api";
+import { deleteAccount } from "@/lib/auth";
 
 type Props = {
   visible: boolean;
@@ -38,8 +42,6 @@ type Props = {
   beslistDoor: string;
   onRecorded: (action: ModerationAction) => void;
 };
-
-type GrondslagType = "voorwaarden" | "wet";
 
 /**
  * "Beslissing vastleggen" - schrijft een rij naar moderation_actions
@@ -67,28 +69,31 @@ export function ModerationActionModal({
   const [actiePickerVisible, setActiePickerVisible] = useState(false);
   const [redenCategorie, setRedenCategorie] = useState("");
   const [toelichtingFeiten, setToelichtingFeiten] = useState("");
-  const [grondslagType, setGrondslagType] = useState<GrondslagType>("voorwaarden");
-  const [artikelNummer, setArtikelNummer] = useState("");
-  const [duurOmschrijving, setDuurOmschrijving] = useState("");
+  const [grondslag, setGrondslag] = useState<string | null>(null);
+  const [grondslagPickerVisible, setGrondslagPickerVisible] = useState(false);
+  const [durationChoice, setDurationChoice] = useState<string | null>(null);
+  const [durationPickerVisible, setDurationPickerVisible] = useState(false);
   const [uitzondering, setUitzondering] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [done, setDone] = useState<{ emailSent: boolean; skipped: boolean } | null>(null);
+  const [done, setDone] = useState<{ emailSent: boolean; skipped: boolean; executionNote: string | null } | null>(null);
 
   useEffect(() => {
     if (!visible) return;
     setActie(null);
     setRedenCategorie("");
     setToelichtingFeiten("");
-    setGrondslagType("voorwaarden");
-    setArtikelNummer("");
-    setDuurOmschrijving("");
+    setGrondslag(null);
+    setDurationChoice(null);
     setUitzondering(false);
     setError(null);
     setDone(null);
   }, [visible]);
 
   const actieLabel = MODERATION_ACTIE_OPTIONS.find((o) => o.value === actie)?.label ?? "Kies een actie";
+  const grondslagLabel = MODERATION_GRONDSLAG_OPTIONS.find((o) => o.value === grondslag)?.label ?? "Kies een grondslag";
+  const durationOption = MODERATION_DURATION_OPTIONS.find((o) => o.value === durationChoice);
+  const durationLabel = durationOption?.label ?? "Kies een duur";
   // Duur en reikwijdte is verplicht bij een beperking/schorsing (DSA
   // art. 17), en wordt voor de andere acties niet eens getoond - zie de
   // render hieronder.
@@ -97,46 +102,74 @@ export function ModerationActionModal({
     actie !== null &&
     redenCategorie.trim().length > 0 &&
     toelichtingFeiten.trim().length > 0 &&
-    (grondslagType === "wet" || artikelNummer.trim().length > 0) &&
-    (!durationRequired || duurOmschrijving.trim().length > 0);
+    grondslag !== null &&
+    (!durationRequired || durationChoice !== null);
 
   const handleClose = () => {
     onClose();
   };
 
-  const onSubmit = async () => {
+  const performSubmit = async () => {
     if (!actie || !canSubmit || submitting) return;
     setSubmitting(true);
     setError(null);
     try {
-      const grondslag = grondslagType === "wet" ? "wet" : `voorwaarden_artikel_${artikelNummer.trim()}`;
+      const loopTot =
+        durationRequired && durationOption?.days != null ? new Date(Date.now() + durationOption.days * 24 * 60 * 60 * 1000).toISOString() : null;
       const action = await recordModerationAction(beslistDoor, {
         reportId,
         targetUserId,
         actie,
         redenCategorie: redenCategorie.trim(),
         toelichtingFeiten: toelichtingFeiten.trim(),
-        grondslag,
+        grondslag: grondslag as string,
         uitzonderingGeenMotivering: uitzondering,
-        duurOmschrijving: durationRequired ? duurOmschrijving.trim() : null,
+        duurOmschrijving: durationRequired ? moderationDurationText(actie, durationLabel) : null,
         contentType: contentType ?? null,
         contentId: contentId ?? null,
+        loopTot,
       });
       onRecorded(action);
 
+      // Uitvoering (los van de motiveringsmail hieronder - die gaat over
+      // de BESLISSING, niet over of de technische uitvoering al gelukt
+      // is): 'content_verwijderd'/'account_verwijderd' hebben een eigen
+      // uitvoeringsstap die hier los van kan mislukken. ModerationScreen.tsx's
+      // logboek toont in dat geval een "Opnieuw proberen"-knop (voor
+      // content_verwijderd) resp. de al bestaande "Verwijder gebruiker"-
+      // knop (voor account_verwijderd) - zie onRecorded hierboven, dat
+      // de bijgewerkte rij al in de state zet.
+      let executionNote: string | null = null;
+      if (actie === "content_verwijderd") {
+        try {
+          await applyModerationAction(action.id);
+        } catch (e) {
+          console.warn("[ModerationActionModal] Kon content_verwijderd nog niet uitvoeren:", e);
+          executionNote = "De content is nog niet verwijderd - probeer het opnieuw via het logboek in Moderatie.";
+        }
+      } else if (actie === "account_verwijderd") {
+        try {
+          await deleteAccount(targetUserId);
+          await markModerationActionExecuted(action.id);
+        } catch (e) {
+          console.warn("[ModerationActionModal] Kon account_verwijderd nog niet uitvoeren:", e);
+          executionNote = "Het account is nog niet verwijderd - gebruik de knop 'Verwijder gebruiker' om het opnieuw te proberen.";
+        }
+      }
+
       if (uitzondering || actie === "geen_actie") {
-        setDone({ emailSent: false, skipped: true });
+        setDone({ emailSent: false, skipped: true, executionNote });
       } else {
         try {
           const result = await sendModerationDecisionEmail(action.id);
-          setDone(result);
+          setDone({ ...result, executionNote });
         } catch (e) {
           // De beslissing zelf is al vastgelegd (zie hierboven) - alleen
           // het versturen van de motiveringsmail mislukte, bv. een
           // netwerkblip. Niet opnieuw proberen te loggen: dat zou een
           // dubbele rij in moderation_actions geven.
           console.warn("[ModerationActionModal] Kon motiveringsmail niet versturen:", e);
-          setDone({ emailSent: false, skipped: false });
+          setDone({ emailSent: false, skipped: false, executionNote });
         }
       }
     } catch (e) {
@@ -144,6 +177,26 @@ export function ModerationActionModal({
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const onSubmit = () => {
+    if (!actie || !canSubmit || submitting) return;
+    // Extra bevestiging voor 'account_verwijderd' (taakomschrijving) -
+    // bovenop de bevestiging die ModerationScreen.tsx's eigen, losse
+    // "Verwijder gebruiker"-knop al vraagt, want dit pad legt ook meteen
+    // een beslissing vast.
+    if (actie === "account_verwijderd") {
+      Alert.alert(
+        "Account verwijderen",
+        `Weet je zeker dat je het account van ${targetName} permanent wilt verwijderen? Dit kan niet ongedaan gemaakt worden.`,
+        [
+          { text: "Annuleren", style: "cancel" },
+          { text: "Verwijderen", style: "destructive", onPress: performSubmit },
+        ]
+      );
+      return;
+    }
+    performSubmit();
   };
 
   return (
@@ -171,6 +224,7 @@ export function ModerationActionModal({
                       ? "Motiveringsmail is verstuurd naar de gebruiker."
                       : "Motiveringsmail kon niet verstuurd worden - probeer het later eventueel opnieuw via Resend/support."}
                 </Text>
+                {done.executionNote ? <Text style={styles.executionNote}>{done.executionNote}</Text> : null}
                 <Button label="Sluiten" onPress={handleClose} style={{ marginTop: spacing.md }} />
               </View>
             ) : (
@@ -202,39 +256,24 @@ export function ModerationActionModal({
 
                 <Text style={styles.label}>Grondslag</Text>
                 <Text style={styles.hint}>{MODERATION_GRONDSLAG_HINT}</Text>
-                <View style={styles.pillRow}>
-                  <Pressable
-                    onPress={() => setGrondslagType("voorwaarden")}
-                    style={[styles.pill, grondslagType === "voorwaarden" && styles.pillActive]}
-                  >
-                    <Text style={styles.pillLabel}>Voorwaarden</Text>
-                  </Pressable>
-                  <Pressable onPress={() => setGrondslagType("wet")} style={[styles.pill, grondslagType === "wet" && styles.pillActive]}>
-                    <Text style={styles.pillLabel}>Wet</Text>
-                  </Pressable>
-                </View>
-                {grondslagType === "voorwaarden" ? (
-                  <Input
-                    label="Artikelnummer"
-                    placeholder="Bijv. 7.1"
-                    value={artikelNummer}
-                    onChangeText={setArtikelNummer}
-                    keyboardType="decimal-pad"
-                  />
-                ) : null}
+                <Pressable style={styles.field} onPress={() => setGrondslagPickerVisible(true)}>
+                  <Ionicons name="document-text-outline" size={20} color={colors.black} />
+                  <Text style={styles.fieldLabel}>{grondslagLabel}</Text>
+                </Pressable>
 
                 {durationRequired ? (
-                  <Input
-                    label={MODERATION_DURATION_LABEL}
-                    placeholder={MODERATION_DURATION_PLACEHOLDER}
-                    value={duurOmschrijving}
-                    onChangeText={setDuurOmschrijving}
-                    maxLength={MODERATION_DURATION_MAX_LENGTH}
-                    multiline
-                    numberOfLines={2}
-                  />
+                  <>
+                    <Text style={styles.label}>{MODERATION_DURATION_LABEL}</Text>
+                    <Text style={styles.hint}>{MODERATION_DURATION_HINT}</Text>
+                    <Pressable style={styles.field} onPress={() => setDurationPickerVisible(true)}>
+                      <Ionicons name="time-outline" size={20} color={colors.black} />
+                      <Text style={styles.fieldLabel}>{durationLabel}</Text>
+                    </Pressable>
+                    {durationChoice ? (
+                      <Text style={styles.autofilledText}>"{moderationDurationText(actie!, durationLabel)}"</Text>
+                    ) : null}
+                  </>
                 ) : null}
-                {durationRequired ? <Text style={styles.hint}>{MODERATION_DURATION_HINT}</Text> : null}
 
                 <Pressable style={styles.exceptionRow} onPress={() => setUitzondering((v) => !v)} hitSlop={8}>
                   <Ionicons
@@ -262,6 +301,24 @@ export function ModerationActionModal({
         selectedValue={actie}
         onSelect={(value) => setActie(value as ModerationActionType)}
         onClose={() => setActiePickerVisible(false)}
+      />
+
+      <SelectModal
+        visible={grondslagPickerVisible}
+        title="Kies een grondslag"
+        options={MODERATION_GRONDSLAG_OPTIONS}
+        selectedValue={grondslag}
+        onSelect={setGrondslag}
+        onClose={() => setGrondslagPickerVisible(false)}
+      />
+
+      <SelectModal
+        visible={durationPickerVisible}
+        title="Kies een duur"
+        options={MODERATION_DURATION_OPTIONS}
+        selectedValue={durationChoice}
+        onSelect={setDurationChoice}
+        onClose={() => setDurationPickerVisible(false)}
       />
     </Modal>
   );
@@ -336,26 +393,12 @@ const styles = StyleSheet.create({
     color: colors.textSecondary,
     marginBottom: spacing.sm,
   },
-  pillRow: {
-    flexDirection: "row",
-    gap: spacing.sm,
-    marginBottom: spacing.sm,
-  },
-  pill: {
-    paddingVertical: spacing.xs,
-    paddingHorizontal: spacing.md,
-    borderRadius: radii.pill,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  pillActive: {
-    backgroundColor: colors.primary,
-    borderColor: colors.primary,
-  },
-  pillLabel: {
-    fontFamily: fonts.bodyMedium,
+  autofilledText: {
+    fontFamily: fonts.body,
     fontSize: fontSizes.sm,
-    color: colors.black,
+    color: colors.textSecondary,
+    marginTop: -spacing.xs,
+    marginBottom: spacing.sm,
   },
   exceptionRow: {
     flexDirection: "row",
@@ -389,6 +432,13 @@ const styles = StyleSheet.create({
     fontFamily: fonts.body,
     fontSize: fontSizes.sm,
     color: colors.textSecondary,
+    textAlign: "center",
+    marginTop: spacing.xs,
+  },
+  executionNote: {
+    fontFamily: fonts.bodySemiBold,
+    fontSize: fontSizes.sm,
+    color: colors.danger,
     textAlign: "center",
     marginTop: spacing.xs,
   },

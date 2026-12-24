@@ -58,7 +58,15 @@ export default function ChatDetailScreen({ route, navigation }: Props) {
   // stay unchanged, so this is Android-only on purpose, not a no-op guard.
   const androidBottomInset = Platform.OS === "android" ? insets.bottom : 0;
   const { chatId, name, photo, otherUserId } = route.params;
-  const { session } = useAuth();
+  const { session, moderationStatus, refreshModerationStatus } = useAuth();
+  // 'beperking' blokkeert alleen het VERSTUREN van berichten
+  // (0049_moderation_enforcement.sql) - lezen, matches, enz. blijven
+  // onveranderd werken, dus verder niets in dit scherm hoeft hierop te
+  // reageren.
+  const isRestricted = moderationStatus?.actie === "beperking";
+  const restrictedUntilLabel = moderationStatus?.loopt_tot
+    ? new Date(moderationStatus.loopt_tot).toLocaleString("nl-NL", { dateStyle: "long", timeStyle: "short" })
+    : "nader order";
   const [messages, setMessages] = useState<Message[]>([]);
   const [trainings, setTrainings] = useState<Training[]>([]);
   const [loading, setLoading] = useState(true);
@@ -222,7 +230,7 @@ export default function ChatDetailScreen({ route, navigation }: Props) {
   };
 
   const onSend = async () => {
-    if (!draft.trim() || !session?.user || sending) return;
+    if (!draft.trim() || !session?.user || sending || isRestricted) return;
     const body = draft.trim();
     const flagged = await checkContentFilter(body);
     if (flagged.length > 0) {
@@ -236,6 +244,12 @@ export default function ChatDetailScreen({ route, navigation }: Props) {
       setMessages((prev) => (prev.some((m) => m.id === inserted.id) ? prev : [...prev, inserted]));
     } catch (e) {
       setDraft(body);
+      // MD001 (0049_moderation_enforcement.sql): de database wijst dit
+      // sowieso al af - dit is puur een vangnet voor het geval de banner
+      // hierboven de status nog niet had (bv. net opgelegd terwijl dit
+      // scherm al open stond). Ververst de status meteen, zodat de banner
+      // en de uitgeschakelde knoppen alsnog verschijnen.
+      if ((e as { code?: string })?.code === "MD001") refreshModerationStatus();
       Alert.alert("Versturen mislukt", getDataErrorMessage(e));
     } finally {
       setSending(false);
@@ -243,7 +257,7 @@ export default function ChatDetailScreen({ route, navigation }: Props) {
   };
 
   const onPickImage = async () => {
-    if (!session?.user || uploadingImage || sending) return;
+    if (!session?.user || uploadingImage || sending || isRestricted) return;
     const result = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ImagePicker.MediaTypeOptions.Images,
       quality: 0.7,
@@ -265,6 +279,7 @@ export default function ChatDetailScreen({ route, navigation }: Props) {
       setMessages((prev) => (prev.some((m) => m.id === inserted.id) ? prev : [...prev, inserted]));
       setDraft("");
     } catch (e) {
+      if ((e as { code?: string })?.code === "MD001") refreshModerationStatus();
       Alert.alert("Versturen mislukt", getDataErrorMessage(e));
     } finally {
       setUploadingImage(false);
@@ -418,12 +433,19 @@ export default function ChatDetailScreen({ route, navigation }: Props) {
           />
         )}
 
+        {isRestricted ? (
+          <View style={styles.restrictedBanner}>
+            <Ionicons name="lock-closed-outline" size={16} color={colors.danger} />
+            <Text style={styles.restrictedBannerText}>Je kunt tot {restrictedUntilLabel} geen berichten versturen.</Text>
+          </View>
+        ) : null}
+
         <View style={[styles.inputRow, { paddingBottom: spacing.md + androidBottomInset }]}>
           <Pressable
             onPress={onPickImage}
             hitSlop={8}
-            disabled={uploadingImage || sending}
-            style={[styles.imageButton, (uploadingImage || sending) && styles.sendButtonDisabled]}
+            disabled={uploadingImage || sending || isRestricted}
+            style={[styles.imageButton, (uploadingImage || sending || isRestricted) && styles.sendButtonDisabled]}
           >
             {uploadingImage ? (
               <ActivityIndicator color={colors.black} size="small" />
@@ -445,18 +467,19 @@ export default function ChatDetailScreen({ route, navigation }: Props) {
             />
           </Pressable>
           <Input
-            placeholder="Typ een bericht"
+            placeholder={isRestricted ? "Versturen is nu niet mogelijk" : "Typ een bericht"}
             value={draft}
             onChangeText={setDraft}
             onSubmitEditing={onSend}
             returnKeyType="send"
+            editable={!isRestricted}
             containerStyle={styles.inputContainer}
           />
           <Pressable
             onPress={onSend}
             hitSlop={8}
-            disabled={!draft.trim() || sending}
-            style={[styles.sendButton, (!draft.trim() || sending) && styles.sendButtonDisabled]}
+            disabled={!draft.trim() || sending || isRestricted}
+            style={[styles.sendButton, (!draft.trim() || sending || isRestricted) && styles.sendButtonDisabled]}
           >
             <Ionicons name="send" size={22} color={colors.black} />
           </Pressable>
@@ -566,6 +589,20 @@ const styles = StyleSheet.create({
   },
   bubbleTimeTheirs: {
     color: colors.textSecondary,
+  },
+  restrictedBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.xs,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.xs,
+    backgroundColor: colors.surface,
+  },
+  restrictedBannerText: {
+    flex: 1,
+    fontFamily: fonts.bodyMedium,
+    fontSize: fontSizes.xs,
+    color: colors.danger,
   },
   inputRow: {
     flexDirection: "row",

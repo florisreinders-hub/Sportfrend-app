@@ -39,4 +39,6 @@ export type RootStackParamList = {
   Moderation: undefined;
   Availability: undefined;
   Onboarding: undefined;
+  /** Enige route in de geschorst-stack (RootNavigator.tsx) - zie SuspendedScreen.tsx. */
+  Suspended: undefined;
 };

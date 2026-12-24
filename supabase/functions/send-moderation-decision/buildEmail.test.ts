@@ -17,7 +17,13 @@
 // mergen.
 
 import { assert, assertEquals, assertStringIncludes } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { buildDecisionEmailHtml, contentTypeText, sourceText } from "./index.ts";
+import { buildDecisionEmailHtml, contentTypeText, loopsTotText, sourceText } from "./index.ts";
+
+const DATE_FORMATTER = new Intl.DateTimeFormat("nl-NL", {
+  dateStyle: "long",
+  timeStyle: "short",
+  timeZone: "Europe/Amsterdam",
+});
 
 const BASE_PARAMS = {
   actieLabel: "Je account is beperkt",
@@ -29,6 +35,7 @@ const BASE_PARAMS = {
   duurOmschrijving: null as string | null,
   createdAtFormatted: "16 december 2026 om 12:00",
   contentTypeText: null as string | null,
+  loopsTotText: null as string | null,
 };
 
 Deno.test("sourceText: noemt 'eigen onderzoek' zonder report_id, nooit een melder-identiteit", () => {
@@ -95,6 +102,42 @@ Deno.test("buildDecisionEmailHtml: de 'Dit ging over'-zin bevat nooit de gerappo
   // deze test bevestigt vooral dat de functie geen extra inhouds-veld
   // accepteert dat per ongeluk in de mail zou belanden.
   assert(!html.includes("content_snapshot"));
+});
+
+Deno.test("loopsTotText: null bij een actie die geen beperking/schorsing is", () => {
+  assertEquals(loopsTotText("content_verwijderd", "2026-12-23T10:00:00.000Z", DATE_FORMATTER), null);
+  assertEquals(loopsTotText("geen_actie", "2026-12-23T10:00:00.000Z", DATE_FORMATTER), null);
+});
+
+Deno.test("loopsTotText: null bij onbepaalde duur (loopt_tot null) - duur_omschrijving noemt dat zelf al", () => {
+  assertEquals(loopsTotText("beperking", null, DATE_FORMATTER), null);
+  assertEquals(loopsTotText("schorsing", null, DATE_FORMATTER), null);
+});
+
+Deno.test("loopsTotText: noemt de geformatteerde einddatum bij beperking/schorsing met een loopt_tot", () => {
+  const text = loopsTotText("beperking", "2026-12-23T10:00:00.000Z", DATE_FORMATTER);
+  assert(text !== null);
+  assertStringIncludes(text as string, "Deze maatregel loopt tot");
+  assertStringIncludes(text as string, "2026");
+});
+
+Deno.test("buildDecisionEmailHtml: voegt de einddatum toe aan 'Duur en reikwijdte' wanneer loopsTotText ingevuld is", () => {
+  const html = buildDecisionEmailHtml({
+    ...BASE_PARAMS,
+    duurOmschrijving: "7 dagen, geen berichten of prikbordberichten kunnen sturen",
+    loopsTotText: loopsTotText("beperking", "2026-12-23T10:00:00.000Z", DATE_FORMATTER),
+  });
+  assertStringIncludes(html, "7 dagen, geen berichten of prikbordberichten kunnen sturen.");
+  assertStringIncludes(html, "Deze maatregel loopt tot");
+});
+
+Deno.test("buildDecisionEmailHtml: geen einddatum-zin wanneer loopsTotText null is (onbepaalde duur)", () => {
+  const html = buildDecisionEmailHtml({
+    ...BASE_PARAMS,
+    duurOmschrijving: "Onbepaald (tot opheffing), account volledig geblokkeerd",
+    loopsTotText: null,
+  });
+  assert(!html.includes("Deze maatregel loopt tot"));
 });
 
 Deno.test("buildDecisionEmailHtml: escaped gebruikersinvoer in reden, feiten en duur (geen rauwe HTML-tags)", () => {
