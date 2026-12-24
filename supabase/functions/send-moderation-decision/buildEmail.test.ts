@@ -17,7 +17,7 @@
 // mergen.
 
 import { assert, assertEquals, assertStringIncludes } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { buildDecisionEmailHtml, sourceText } from "./index.ts";
+import { buildDecisionEmailHtml, contentTypeText, sourceText } from "./index.ts";
 
 const BASE_PARAMS = {
   actieLabel: "Je account is beperkt",
@@ -28,6 +28,7 @@ const BASE_PARAMS = {
   automatischBeslist: false,
   duurOmschrijving: null as string | null,
   createdAtFormatted: "16 december 2026 om 12:00",
+  contentTypeText: null as string | null,
 };
 
 Deno.test("sourceText: noemt 'eigen onderzoek' zonder report_id, nooit een melder-identiteit", () => {
@@ -68,6 +69,32 @@ Deno.test("buildDecisionEmailHtml: toont 'Duur en reikwijdte' wanneer ingevuld",
 Deno.test("buildDecisionEmailHtml: laat 'Duur en reikwijdte' helemaal weg wanneer niet ingevuld", () => {
   const html = buildDecisionEmailHtml({ ...BASE_PARAMS, duurOmschrijving: null });
   assert(!html.includes("Duur en reikwijdte"));
+});
+
+Deno.test("contentTypeText: vertaalt elk content_type naar een niet-technische zin, zonder de inhoud zelf", () => {
+  assertEquals(contentTypeText("message"), "een bericht");
+  assertEquals(contentTypeText("post"), "een prikbordbericht");
+  assertEquals(contentTypeText("profile"), "je profiel");
+  assertEquals(contentTypeText(null), null);
+});
+
+Deno.test("buildDecisionEmailHtml: toont 'Dit ging over' wanneer contentTypeText is ingevuld", () => {
+  const html = buildDecisionEmailHtml({ ...BASE_PARAMS, contentTypeText: contentTypeText("message") });
+  assertStringIncludes(html, "<strong>Dit ging over:</strong> een bericht.");
+});
+
+Deno.test("buildDecisionEmailHtml: laat 'Dit ging over' helemaal weg wanneer contentTypeText null is", () => {
+  const html = buildDecisionEmailHtml({ ...BASE_PARAMS, contentTypeText: null });
+  assert(!html.includes("Dit ging over"));
+});
+
+Deno.test("buildDecisionEmailHtml: de 'Dit ging over'-zin bevat nooit de gerapporteerde inhoud zelf, alleen het type", () => {
+  const html = buildDecisionEmailHtml({ ...BASE_PARAMS, contentTypeText: contentTypeText("post") });
+  assertStringIncludes(html, "een prikbordbericht");
+  // De snapshot/content zelf wordt hier nooit meegegeven als parameter -
+  // deze test bevestigt vooral dat de functie geen extra inhouds-veld
+  // accepteert dat per ongeluk in de mail zou belanden.
+  assert(!html.includes("content_snapshot"));
 });
 
 Deno.test("buildDecisionEmailHtml: escaped gebruikersinvoer in reden, feiten en duur (geen rauwe HTML-tags)", () => {

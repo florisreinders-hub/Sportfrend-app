@@ -32,6 +32,9 @@ type Props = {
   targetName: string;
   /** null wanneer de beslissing niet aan een specifieke melding hangt (bv. direct vanuit "Recent gemarkeerde content"). */
   reportId: string | null;
+  /** Gekopieerd van de melding (ModerationScreen.tsx) - null/undefined wanneer er geen melding aan hangt. */
+  contentType?: "profile" | "message" | "post" | null;
+  contentId?: string | null;
   beslistDoor: string;
   onRecorded: (action: ModerationAction) => void;
 };
@@ -46,7 +49,17 @@ type GrondslagType = "voorwaarden" | "wet";
  * getroffen gebruiker gebeurt al automatisch door een database-trigger
  * bij het vastleggen zelf - dit scherm hoeft daar niets voor te doen.
  */
-export function ModerationActionModal({ visible, onClose, targetUserId, targetName, reportId, beslistDoor, onRecorded }: Props) {
+export function ModerationActionModal({
+  visible,
+  onClose,
+  targetUserId,
+  targetName,
+  reportId,
+  contentType,
+  contentId,
+  beslistDoor,
+  onRecorded,
+}: Props) {
   const insets = useSafeAreaInsets();
   const androidBottomInset = Platform.OS === "android" ? insets.bottom : 0;
 
@@ -106,6 +119,8 @@ export function ModerationActionModal({ visible, onClose, targetUserId, targetNa
         grondslag,
         uitzonderingGeenMotivering: uitzondering,
         duurOmschrijving: durationRequired ? duurOmschrijving.trim() : null,
+        contentType: contentType ?? null,
+        contentId: contentId ?? null,
       });
       onRecorded(action);
 

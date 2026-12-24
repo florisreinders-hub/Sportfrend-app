@@ -66,6 +66,9 @@ export default function ChatDetailScreen({ route, navigation }: Props) {
   const [sending, setSending] = useState(false);
   const [uploadingImage, setUploadingImage] = useState(false);
   const [reportVisible, setReportVisible] = useState(false);
+  // null = het hele profiel rapporteren (via het menu); gezet bij een
+  // lang indrukken op een specifiek bericht van de ander.
+  const [reportContext, setReportContext] = useState<{ contentType: "message"; contentId: string } | null>(null);
   // "Trainings & Buddy Planner" (Premium-only, requirement: "Plan een
   // training" is alleen zichtbaar/bruikbaar voor Premium-gebruikers).
   // null until refreshPlan() resolves - deliberately NOT treated as
@@ -293,8 +296,27 @@ export default function ChatDetailScreen({ route, navigation }: Props) {
 
   const onOpenMenu = () => {
     Alert.alert(name, undefined, [
-      { text: "Rapporteren", onPress: () => setReportVisible(true) },
+      {
+        text: "Rapporteren",
+        onPress: () => {
+          setReportContext(null);
+          setReportVisible(true);
+        },
+      },
       { text: "Blokkeren", style: "destructive", onPress: onBlock },
+      { text: "Annuleren", style: "cancel" },
+    ]);
+  };
+
+  const onLongPressMessage = (messageId: string) => {
+    Alert.alert(undefined, undefined, [
+      {
+        text: "Dit bericht rapporteren",
+        onPress: () => {
+          setReportContext({ contentType: "message", contentId: messageId });
+          setReportVisible(true);
+        },
+      },
       { text: "Annuleren", style: "cancel" },
     ]);
   };
@@ -328,11 +350,16 @@ export default function ChatDetailScreen({ route, navigation }: Props) {
       {session?.user ? (
         <ReportModal
           visible={reportVisible}
-          onClose={() => setReportVisible(false)}
+          onClose={() => {
+            setReportVisible(false);
+            setReportContext(null);
+          }}
           reporterId={session.user.id}
           reportedId={otherUserId}
           reportedName={name}
           matchId={chatId}
+          contentType={reportContext?.contentType}
+          contentId={reportContext?.contentId}
         />
       ) : null}
 
@@ -366,7 +393,7 @@ export default function ChatDetailScreen({ route, navigation }: Props) {
               }
               const message = item.data;
               const isMine = message.sender_id === session?.user?.id;
-              return (
+              const bubble = (
                 <View style={[styles.bubble, isMine ? styles.bubbleMine : styles.bubbleTheirs]}>
                   {message.image_url ? (
                     <StorageImage
@@ -383,6 +410,9 @@ export default function ChatDetailScreen({ route, navigation }: Props) {
                   </Text>
                 </View>
               );
+              // Alleen berichten van de ander zijn te rapporteren - een
+              // lang indruk op je eigen bericht doet niets.
+              return isMine ? bubble : <Pressable onLongPress={() => onLongPressMessage(message.id)}>{bubble}</Pressable>;
             }}
             ListEmptyComponent={<Text style={styles.empty}>Stuur het eerste bericht!</Text>}
           />

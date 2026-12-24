@@ -10,6 +10,7 @@ import { BottomNav } from "@/components/BottomNav";
 import { Button } from "@/components/Button";
 import { PostComposer } from "@/components/PostComposer";
 import { PostCard } from "@/components/PostCard";
+import { ReportModal } from "@/components/ReportModal";
 import { colors, fonts, fontSizes, radii, spacing } from "@/constants/theme";
 import { useAuth } from "@/lib/AuthContext";
 import { deletePost, fetchDiscoverDailyStatus, fetchPosts, getDataErrorMessage, toggleLike } from "@/lib/api";
@@ -19,6 +20,7 @@ type Props = NativeStackScreenProps<RootStackParamList, "PostsFeed">;
 export default function PostsFeedScreen({ navigation }: Props) {
   const { session } = useAuth();
   const [posts, setPosts] = useState<any[]>([]);
+  const [reportTarget, setReportTarget] = useState<any | null>(null);
   const [loading, setLoading] = useState(true);
   // Fail open (assume access) until proven otherwise - the "posts"/
   // "post_likes" RLS policies (0022_posts_premium_only.sql) are the real
@@ -99,11 +101,29 @@ export default function PostsFeedScreen({ navigation }: Props) {
             contentContainerStyle={styles.list}
             ListEmptyComponent={<Text style={styles.empty}>Nog geen berichten. Plaats de eerste!</Text>}
             renderItem={({ item }) => (
-              <PostCard post={item} currentUserId={session?.user?.id} onToggleLike={onLike} onDelete={onDelete} />
+              <PostCard
+                post={item}
+                currentUserId={session?.user?.id}
+                onToggleLike={onLike}
+                onDelete={onDelete}
+                onReport={setReportTarget}
+              />
             )}
           />
         </>
       )}
+
+      {session?.user && reportTarget ? (
+        <ReportModal
+          visible
+          onClose={() => setReportTarget(null)}
+          reporterId={session.user.id}
+          reportedId={reportTarget.author_id}
+          reportedName={reportTarget.author?.full_name ?? "deze gebruiker"}
+          contentType="post"
+          contentId={reportTarget.id}
+        />
+      ) : null}
 
       <BottomNav active="menu" />
     </ScreenContainer>

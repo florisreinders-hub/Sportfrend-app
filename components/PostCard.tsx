@@ -12,10 +12,12 @@ type Props = {
   onToggleLike: (post: any) => void;
   /** Omitted entirely for a post that isn't the current user's own - see the isOwnPost guard below. */
   onDelete?: (post: any) => void;
+  /** Omitted entirely voor je eigen post - zie de isOwnPost-guard hieronder. */
+  onReport?: (post: any) => void;
 };
 
 /** A single "Bericht plaatsen" post - author, body, photo, sport/datum, like button. Shared by every screen that lists posts. */
-export function PostCard({ post, currentUserId, onToggleLike, onDelete }: Props) {
+export function PostCard({ post, currentUserId, onToggleLike, onDelete, onReport }: Props) {
   const liked = post.post_likes?.some((l: any) => l.user_id === currentUserId);
   const likeCount = post.post_likes?.length ?? 0;
   const when = formatEventDateTime(post.event_date);
@@ -41,6 +43,11 @@ export function PostCard({ post, currentUserId, onToggleLike, onDelete }: Props)
         {isOwnPost && onDelete ? (
           <Pressable onPress={onPressDelete} hitSlop={8} style={styles.deleteButton}>
             <Ionicons name="trash-outline" size={18} color={colors.danger} />
+          </Pressable>
+        ) : null}
+        {!isOwnPost && onReport ? (
+          <Pressable onPress={() => onReport(post)} hitSlop={8} style={styles.deleteButton}>
+            <Ionicons name="flag-outline" size={18} color={colors.textSecondary} />
           </Pressable>
         ) : null}
       </View>
