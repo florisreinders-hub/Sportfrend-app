@@ -1180,17 +1180,26 @@ export async function fetchReportsDailyStatus(): Promise<ReportsDailyStatus> {
   };
 }
 
+export type ReportContentType = "message" | "post";
+
 /**
  * Saves a moderation report. `matchId` is only passed when reporting from a
  * chat (ChatDetailScreen) - lets a moderator later find the conversation the
  * report came from, left null for reports filed straight from a profile.
+ *
+ * `contentType`/`contentId` link the report to a specific message or
+ * prikbordbericht (0048_reports_content_link.sql). The snapshot shown to
+ * the moderator is filled server-side by a BEFORE INSERT trigger, never by
+ * this function - the client only ever supplies which content is meant.
  */
 export async function createReport(
   reporterId: string,
   reportedId: string,
   reason: string,
   details?: string,
-  matchId?: string
+  matchId?: string,
+  contentType?: ReportContentType,
+  contentId?: string
 ) {
   const { error } = await supabase.from("reports").insert({
     reporter_id: reporterId,
@@ -1198,6 +1207,7 @@ export async function createReport(
     reason,
     details: details?.trim() || null,
     match_id: matchId ?? null,
+    ...(contentType && contentId ? { content_type: contentType, content_id: contentId } : {}),
   });
   if (error) throw error;
 }
@@ -1431,6 +1441,11 @@ export type ModerationReport = {
   details: string | null;
   status: string;
   created_at: string;
+  content_type: "profile" | "message" | "post";
+  content_id: string | null;
+  /** Server-side gevuld (0048_reports_content_link.sql), nooit door de client te vervalsen. */
+  content_snapshot: string | null;
+  content_image_path: string | null;
   reporter: Profile | null;
   reported: Profile | null;
 };
@@ -1441,6 +1456,7 @@ export async function fetchOpenReports(): Promise<ModerationReport[]> {
     .from("reports")
     .select(
       `id, reporter_id, reported_id, reason, details, status, created_at,
+       content_type, content_id, content_snapshot, content_image_path,
        reporter:profiles!reports_reporter_id_fkey(${PROFILE_COLUMNS}),
        reported:profiles!reports_reported_id_fkey(${PROFILE_COLUMNS})`
     )
@@ -1559,12 +1575,15 @@ export type ModerationAction = {
   duur_omschrijving: string | null;
   motivering_verstuurd_at: string | null;
   created_at: string;
+  /** Kopie van de melding (0048_reports_content_link.sql) - blijft aan het besluit gekoppeld ook als report_id null wordt. */
+  content_type: "profile" | "message" | "post" | null;
+  content_id: string | null;
   target: Profile | null;
 };
 
 const MODERATION_ACTION_COLUMNS =
   "id, report_id, target_user_id, actie, reden_categorie, toelichting_feiten, grondslag, automatisch_beslist, " +
-  "beslist_door, uitzondering_geen_motivering, duur_omschrijving, motivering_verstuurd_at, created_at";
+  "beslist_door, uitzondering_geen_motivering, duur_omschrijving, motivering_verstuurd_at, created_at, content_type, content_id";
 
 /** Voor "toon per melding het logboek" (ModerationScreen.tsx) - haalt alle al vastgelegde beslissingen op voor een lijst meldingen in één keer. */
 export async function fetchModerationActionsForReports(reportIds: string[]): Promise<ModerationAction[]> {
@@ -1589,6 +1608,9 @@ export type RecordModerationActionInput = {
   uitzonderingGeenMotivering: boolean;
   /** Verplicht bij 'beperking'/'schorsing', anders null/weggelaten - max. 300 tekens. */
   duurOmschrijving?: string | null;
+  /** Gekopieerd van de melding (ModerationScreen.tsx) - null als deze actie niet van een melding afkomstig is. */
+  contentType?: "profile" | "message" | "post" | null;
+  contentId?: string | null;
 };
 
 /**
@@ -1614,6 +1636,8 @@ export async function recordModerationAction(beslistDoor: string, input: RecordM
       beslist_door: beslistDoor,
       uitzondering_geen_motivering: input.uitzonderingGeenMotivering,
       duur_omschrijving: input.duurOmschrijving ?? null,
+      content_type: input.contentType ?? null,
+      content_id: input.contentId ?? null,
     })
     .select(`${MODERATION_ACTION_COLUMNS}, target:profiles!moderation_actions_target_user_id_fkey(${PROFILE_COLUMNS})`)
     .single();
@@ -1636,4 +1660,21 @@ export async function sendModerationDecisionEmail(actionId: string): Promise<Sen
   });
   if (error) throw error;
   return { emailSent: data?.emailSent ?? false, skipped: data?.skipped ?? false };
+}
+
+/**
+ * Haalt een 5 minuten geldige ondertekende link op voor de afbeelding bij
+ * een melding (ModerationScreen.tsx's "Bekijk afbeelding"). chat-images is
+ * sinds 0047_private_storage.sql alleen leesbaar voor de twee deelnemers
+ * van de match, dus de moderator kan dit pad niet zelf ondertekenen - de
+ * moderation-evidence Edge Function herverifieert is_moderator() en
+ * ondertekent zelf, met de service-role, alleen dit ene pad.
+ */
+export async function fetchModerationEvidenceUrl(reportId: string): Promise<string> {
+  const { data, error } = await supabase.functions.invoke("moderation-evidence", {
+    body: { reportId },
+  });
+  if (error) throw error;
+  if (!data?.signedUrl) throw new Error("Geen ondertekende link ontvangen voor deze afbeelding.");
+  return data.signedUrl as string;
 }

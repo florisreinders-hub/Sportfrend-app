@@ -5,7 +5,14 @@ import { Ionicons } from "@expo/vector-icons";
 import { colors, fonts, fontSizes, radii, spacing } from "@/constants/theme";
 import { Button } from "@/components/Button";
 import { Input } from "@/components/Input";
-import { createReport, fetchReportsDailyStatus, getDataErrorMessage, ReportsDailyStatus, REPORT_REASONS } from "@/lib/api";
+import {
+  createReport,
+  fetchReportsDailyStatus,
+  getDataErrorMessage,
+  ReportContentType,
+  ReportsDailyStatus,
+  REPORT_REASONS,
+} from "@/lib/api";
 
 type Props = {
   visible: boolean;
@@ -14,10 +21,22 @@ type Props = {
   reportedId: string;
   reportedName: string;
   matchId?: string;
+  /** Gezet vanuit ChatDetailScreen (bericht) of PostCard (prikbordbericht) om deze melding aan die specifieke inhoud te koppelen. */
+  contentType?: ReportContentType;
+  contentId?: string;
 };
 
-/** "Rapporteren" sheet, opened from SporterProfileScreen and ChatDetailScreen. */
-export function ReportModal({ visible, onClose, reporterId, reportedId, reportedName, matchId }: Props) {
+/** "Rapporteren" sheet, opened from SporterProfileScreen, ChatDetailScreen and de prikbordberichten. */
+export function ReportModal({
+  visible,
+  onClose,
+  reporterId,
+  reportedId,
+  reportedName,
+  matchId,
+  contentType,
+  contentId,
+}: Props) {
   const insets = useSafeAreaInsets();
   // RN's Modal spans the full window on Android too, so it's subject to
   // the same edge-to-edge system-nav-bar overlap as the rest of the app
@@ -66,7 +85,7 @@ export function ReportModal({ visible, onClose, reporterId, reportedId, reported
     setSubmitting(true);
     setError(null);
     try {
-      await createReport(reporterId, reportedId, reason, details, matchId);
+      await createReport(reporterId, reportedId, reason, details, matchId, contentType, contentId);
       setDone(true);
     } catch (e) {
       // The daily limit is the one failure worth telling apart client-side
@@ -93,7 +112,13 @@ export function ReportModal({ visible, onClose, reporterId, reportedId, reported
             onPress={(e) => e.stopPropagation()}
           >
             <View style={styles.header}>
-              <Text style={styles.title}>{reportedName} rapporteren</Text>
+              <Text style={styles.title}>
+                {contentType === "message"
+                  ? "Bericht rapporteren"
+                  : contentType === "post"
+                    ? "Prikbordbericht rapporteren"
+                    : `${reportedName} rapporteren`}
+              </Text>
               <Pressable onPress={handleClose} hitSlop={8}>
                 <Ionicons name="close-circle" size={26} color={colors.danger} />
               </Pressable>

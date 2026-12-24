@@ -11,6 +11,7 @@ import { SwipeCard } from "@/components/SwipeCard";
 import { Button } from "@/components/Button";
 import { PostComposer } from "@/components/PostComposer";
 import { PostCard } from "@/components/PostCard";
+import { ReportModal } from "@/components/ReportModal";
 import { colors, fonts, fontSizes, radii, spacing } from "@/constants/theme";
 import { useAuth } from "@/lib/AuthContext";
 import { useDiscoverFilters } from "@/lib/FilterContext";
@@ -40,6 +41,7 @@ export default function HomeScreen({ navigation, route }: Props) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [dailyStatus, setDailyStatus] = useState<DiscoverDailyStatus | null>(null);
+  const [reportTarget, setReportTarget] = useState<any | null>(null);
 
   // The daily quota is actually spent inside discover_profiles() at fetch
   // time, not when a card is swiped (see 0019_discover_daily_limit.sql) -
@@ -299,10 +301,28 @@ export default function HomeScreen({ navigation, route }: Props) {
             ) : undefined
           }
           renderItem={({ item }) => (
-            <PostCard post={item} currentUserId={session?.user?.id} onToggleLike={onLikePost} onDelete={onDeletePost} />
+            <PostCard
+              post={item}
+              currentUserId={session?.user?.id}
+              onToggleLike={onLikePost}
+              onDelete={onDeletePost}
+              onReport={setReportTarget}
+            />
           )}
         />
       )}
+
+      {session?.user && reportTarget ? (
+        <ReportModal
+          visible
+          onClose={() => setReportTarget(null)}
+          reporterId={session.user.id}
+          reportedId={reportTarget.author_id}
+          reportedName={reportTarget.author?.full_name ?? "deze gebruiker"}
+          contentType="post"
+          contentId={reportTarget.id}
+        />
+      ) : null}
 
       <BottomNav active="home" />
     </ScreenContainer>

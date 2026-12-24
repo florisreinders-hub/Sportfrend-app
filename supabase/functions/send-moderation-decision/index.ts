@@ -105,6 +105,17 @@ export function sourceText(reportId: string | null): string {
   return reportId ? "via een melding van een andere gebruiker" : "door eigen onderzoek van ons team";
 }
 
+// Eén zin over WELK type inhoud het ging - nooit de inhoud zelf (de
+// content_snapshot blijft in de database, puur voor de moderator, zie
+// 0048_reports_content_link.sql). null (geen melding, of een
+// profiel-melding/eigen onderzoek) laat deze regel gewoon weg.
+export function contentTypeText(contentType: string | null): string | null {
+  if (contentType === "message") return "een bericht";
+  if (contentType === "post") return "een prikbordbericht";
+  if (contentType === "profile") return "je profiel";
+  return null;
+}
+
 export function buildDecisionEmailHtml(params: {
   actieLabel: string;
   redenCategorie: string;
@@ -115,14 +126,26 @@ export function buildDecisionEmailHtml(params: {
   /** null = geen regel tonen (alleen relevant bij een beperking/schorsing, zie 0044_moderation_actions_duration.sql). */
   duurOmschrijving: string | null;
   createdAtFormatted: string;
+  /** Resultaat van contentTypeText() hierboven - null laat de regel weg. NOOIT de inhoud zelf, alleen het type. */
+  contentTypeText: string | null;
 }): string {
-  const { actieLabel, redenCategorie, bronTekst, toelichtingFeiten, grondslagText, automatischBeslist, duurOmschrijving, createdAtFormatted } =
-    params;
+  const {
+    actieLabel,
+    redenCategorie,
+    bronTekst,
+    toelichtingFeiten,
+    grondslagText,
+    automatischBeslist,
+    duurOmschrijving,
+    createdAtFormatted,
+    contentTypeText: contentTypeTextValue,
+  } = params;
   return `
     <p>Beste gebruiker,</p>
     <p>We laten je weten dat we een beslissing hebben genomen over jouw account of content op Sportfrend, op
     <strong>${escapeHtml(createdAtFormatted)}</strong>.</p>
     <p><strong>Beslissing:</strong> ${escapeHtml(actieLabel)}.</p>
+    ${contentTypeTextValue ? `<p><strong>Dit ging over:</strong> ${escapeHtml(contentTypeTextValue)}.</p>` : ""}
     <p><strong>Reden:</strong> ${escapeHtml(redenCategorie)}.</p>
     <p><strong>Hoe we hiervan op de hoogte kwamen:</strong> ${escapeHtml(bronTekst)}.</p>
     <p><strong>Feiten en omstandigheden:</strong><br/>${escapeHtml(toelichtingFeiten).replace(/\n/g, "<br/>")}</p>
@@ -194,7 +217,7 @@ if (import.meta.main) {
         .from("moderation_actions")
         .select(
           "id, report_id, target_user_id, actie, reden_categorie, toelichting_feiten, grondslag, automatisch_beslist, " +
-            "uitzondering_geen_motivering, duur_omschrijving, motivering_verstuurd_at, created_at"
+            "uitzondering_geen_motivering, duur_omschrijving, motivering_verstuurd_at, created_at, content_type"
         )
         .eq("id", actionId)
         .maybeSingle();
@@ -247,6 +270,7 @@ if (import.meta.main) {
             automatischBeslist: action.automatisch_beslist,
             duurOmschrijving: action.duur_omschrijving,
             createdAtFormatted,
+            contentTypeText: contentTypeText(action.content_type),
           }),
         }),
       });

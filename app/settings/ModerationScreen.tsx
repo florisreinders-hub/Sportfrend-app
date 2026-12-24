@@ -1,5 +1,5 @@
 import React, { useCallback, useState } from "react";
-import { ActivityIndicator, Alert, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Alert, Image, Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { useFocusEffect } from "@react-navigation/native";
 import { RootStackParamList } from "@/navigation/types";
@@ -15,6 +15,7 @@ import { MODERATION_ACTIE_LABELS } from "@/constants/moderationTexts";
 import { deleteAccount } from "@/lib/auth";
 import {
   fetchModerationActionsForReports,
+  fetchModerationEvidenceUrl,
   fetchOpenReports,
   fetchOpenWithdrawalRequests,
   fetchRecentFlaggedContent,
@@ -26,6 +27,12 @@ import {
   resolveReport,
   resolveWithdrawalRequest,
 } from "@/lib/api";
+
+const CONTENT_TYPE_LABELS: Record<ModerationReport["content_type"], string> = {
+  profile: "Profiel",
+  message: "Bericht",
+  post: "Prikbordbericht",
+};
 
 const STALE_REPORT_HOURS = 48;
 const MS_PER_HOUR = 60 * 60 * 1000;
@@ -59,9 +66,30 @@ export default function ModerationScreen({ navigation }: Props) {
   // vastlegt (onActionRecorded), zonder het hele overzicht opnieuw te
   // laden.
   const [actionsByReport, setActionsByReport] = useState<Record<string, ModerationAction[]>>({});
-  const [actionTarget, setActionTarget] = useState<{ targetUserId: string; targetName: string; reportId: string | null } | null>(
-    null
-  );
+  const [actionTarget, setActionTarget] = useState<{
+    targetUserId: string;
+    targetName: string;
+    reportId: string | null;
+    contentType: ModerationReport["content_type"] | null;
+    contentId: string | null;
+  } | null>(null);
+  // Voor de "Bekijk afbeelding"-knop - de ondertekende link komt van de
+  // moderation-evidence Edge Function (5 minuten geldig), nooit van een
+  // breed leesrecht op chat-images zelf (0047_private_storage.sql).
+  const [evidenceUrl, setEvidenceUrl] = useState<string | null>(null);
+  const [evidenceLoadingId, setEvidenceLoadingId] = useState<string | null>(null);
+
+  const onViewEvidence = async (reportId: string) => {
+    setEvidenceLoadingId(reportId);
+    try {
+      const url = await fetchModerationEvidenceUrl(reportId);
+      setEvidenceUrl(url);
+    } catch (e) {
+      Alert.alert("Afbeelding ophalen mislukt", getDataErrorMessage(e));
+    } finally {
+      setEvidenceLoadingId(null);
+    }
+  };
 
   const load = useCallback(() => {
     if (!isModerator) {
@@ -200,6 +228,23 @@ export default function ModerationScreen({ navigation }: Props) {
                   <Text style={styles.statusPillText}>{report.status}</Text>
                 </View>
 
+                {report.content_type !== "profile" ? (
+                  <View style={styles.snapshotBox}>
+                    <Text style={styles.snapshotLabel}>{CONTENT_TYPE_LABELS[report.content_type]}</Text>
+                    {report.content_snapshot ? <Text style={styles.snapshotText}>"{report.content_snapshot}"</Text> : null}
+                    {report.content_image_path ? (
+                      <Button
+                        label="Bekijk afbeelding"
+                        variant="outline"
+                        onPress={() => onViewEvidence(report.id)}
+                        loading={evidenceLoadingId === report.id}
+                        disabled={evidenceLoadingId !== null && evidenceLoadingId !== report.id}
+                        style={styles.evidenceButton}
+                      />
+                    ) : null}
+                  </View>
+                ) : null}
+
                 {(actionsByReport[report.id] ?? []).length > 0 ? (
                   <View style={styles.logBox}>
                     <Text style={styles.logTitle}>Logboek</Text>
@@ -242,6 +287,8 @@ export default function ModerationScreen({ navigation }: Props) {
                       targetUserId: report.reported_id,
                       targetName: report.reported?.full_name ?? "deze gebruiker",
                       reportId: report.id,
+                      contentType: report.content_type,
+                      contentId: report.content_id,
                     })
                   }
                   style={styles.logButton}
@@ -316,6 +363,8 @@ export default function ModerationScreen({ navigation }: Props) {
                       targetUserId: row.user_id,
                       targetName: row.user?.full_name ?? "deze gebruiker",
                       reportId: null,
+                      contentType: null,
+                      contentId: null,
                     })
                   }
                   style={styles.logButton}
@@ -333,10 +382,18 @@ export default function ModerationScreen({ navigation }: Props) {
           targetUserId={actionTarget.targetUserId}
           targetName={actionTarget.targetName}
           reportId={actionTarget.reportId}
+          contentType={actionTarget.contentType}
+          contentId={actionTarget.contentId}
           beslistDoor={session.user.id}
           onRecorded={onActionRecorded}
         />
       ) : null}
+
+      <Modal visible={evidenceUrl !== null} transparent animationType="fade" onRequestClose={() => setEvidenceUrl(null)}>
+        <Pressable style={styles.evidenceBackdrop} onPress={() => setEvidenceUrl(null)}>
+          {evidenceUrl ? <Image source={{ uri: evidenceUrl }} style={styles.evidenceImage} resizeMode="contain" /> : null}
+        </Pressable>
+      </Modal>
 
       <BottomNav active="menu" />
     </ScreenContainer>
@@ -416,6 +473,37 @@ const styles = StyleSheet.create({
   },
   logButton: {
     marginTop: spacing.xs,
+  },
+  snapshotBox: {
+    backgroundColor: colors.surface,
+    borderRadius: radii.sm,
+    padding: spacing.sm,
+    marginTop: spacing.sm,
+  },
+  snapshotLabel: {
+    fontFamily: fonts.bodySemiBold,
+    fontSize: fontSizes.xs,
+    color: colors.textSecondary,
+  },
+  snapshotText: {
+    fontFamily: fonts.body,
+    fontSize: fontSizes.sm,
+    color: colors.black,
+    marginTop: 2,
+  },
+  evidenceButton: {
+    marginTop: spacing.xs,
+    alignSelf: "flex-start",
+  },
+  evidenceBackdrop: {
+    flex: 1,
+    backgroundColor: colors.overlay,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  evidenceImage: {
+    width: "90%",
+    height: "70%",
   },
   statusPill: {
     alignSelf: "flex-start",

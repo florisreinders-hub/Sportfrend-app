@@ -2919,6 +2919,175 @@ nieuwe API-functies. Een live tik-test op een device (badge-telling,
 navigatie, gelezen-status) was niet mogelijk in deze sandbox (geen
 netwerktoegang tot Supabase om in te loggen).
 
+## Meldingen gekoppeld aan specifieke inhoud (`0048_reports_content_link.sql`)
+
+**Doel**: de moderator ziet bij een melding precies wát gemeld is (een
+specifiek bericht of prikbordbericht, inclusief een eventuele
+afbeelding), in plaats van alleen de naam van de gerapporteerde
+gebruiker en een vrij-tekst "reden". Dit is bewust **alleen** koppelen
+en tonen - het daadwerkelijk afdwingen van een beslissing (verbergen,
+beperken, schorsen) gebeurt al via het bestaande
+"Moderatiebeslissingen-logboek" hierboven en verandert hier niet.
+
+**Nieuwe kolommen**:
+- `reports.content_type` (`'profile'` (standaard) / `'message'` /
+  `'post'`), `content_id` (uuid, `null` bij `'profile'`),
+  `content_snapshot` (tekst, max. 2000 tekens), `content_image_path`
+  (Storage-pad).
+- `moderation_actions.content_type`/`content_id` - een kopie van de
+  koppeling uit de bijbehorende melding, zodat een vastgelegde beslissing
+  aan de gemelde inhoud gekoppeld blijft ook als de `reports`-rij later
+  wordt opgeschoond (`report_id` wordt dan `null`, zie
+  `0045_cleanup_expired_data.sql`).
+
+**De snapshot wordt nooit door de app gevuld.** Een `BEFORE INSERT`-
+trigger op `reports` (`fill_report_content_snapshot()`, `security
+definer`) doet dat zelf, server-side:
+- Bij `content_type = 'message'`: zoekt het bericht op via `content_id`,
+  controleert dat de melder (`reporter_id`) daadwerkelijk deelnemer is
+  van de match van dat bericht (anders: `"Je kunt alleen een bericht
+  rapporteren uit een gesprek waar je zelf deelnemer van bent."`) én dat
+  de afzender van het bericht gelijk is aan `reported_id` (anders:
+  `"De afzender van dit bericht komt niet overeen met de gerapporteerde
+  gebruiker."`) - zet daarna `body` in `content_snapshot` (afgekapt op
+  2000 tekens) en een eventueel `image_url`-pad in `content_image_path`.
+- Bij `content_type = 'post'`: idem, met dezelfde controle als de
+  bestaande `"Posts are readable by..."` RLS-policy
+  (`0022_posts_premium_only.sql`: eigen post, of een match met de
+  auteur) in plaats van de match-van-dit-bericht-check. `content_image_path`
+  blijft hier **altijd `null`** - zie onderstaande uitleg.
+- Bij `content_type = 'profile'` (of geen match/post-koppeling
+  meegegeven): geen snapshot, `content_snapshot`/`content_image_path`
+  blijven `null`.
+- Er wordt alleen het gemelde bericht zelf bewaard, nooit de rest van
+  het gesprek.
+
+**`security definer` is hier bewust geen privilege-escalatie**: de
+trigger herimplementeert exact dezelfde zichtbaarheidscontrole die de
+echte RLS-policy toch al zou toepassen (deelnemer van de match, resp.
+eigen post of een match met de auteur) - er wordt dus nooit iets
+blootgegeven dat de melder niet toch al via een normale, legitieme
+lees-actie had kunnen zien.
+
+**Niet door de client te vervalsen**: `authenticated` had tot nu toe een
+tabel-breed INSERT/UPDATE-recht op `reports`
+(`0037_public_schema_table_grants.sql`). Deze migratie vervangt dat door
+kolom-specifieke rechten - `grant insert (reporter_id, reported_id,
+reason, details, match_id, content_type, content_id) on public.reports
+to authenticated` en `grant update (status) ...` - `content_snapshot`/
+`content_image_path` staan in geen van beide lijstjes. Een client die ze
+toch meestuurt in een INSERT krijgt een `permission denied for table
+reports`, nog vóórdat de trigger ook maar draait; en zelfs als de kolommen
+wél schrijfbaar waren, overschrijft de trigger ze hoe dan ook
+onvoorwaardelijk.
+
+**Bewuste afwijking van de letterlijke opdracht**: `posts.image_url`
+wordt bij een prikbordbericht-melding **niet** gekopieerd naar
+`content_image_path`, ook al is dat voor een bericht wel het geval.
+`posts.image_url` is namelijk, zoals al eerder in deze README/
+`DATA_INVENTORY.md` gedocumenteerd, een lokaal bestands-pad op het
+toestel van de auteur (`NewPostScreen.tsx` uploadt de gekozen foto nooit
+echt naar een Storage-bucket) - geen echt Storage-pad. Het alsnog
+kopiëren zou de moderator een `content_image_path` geven die nooit
+ondertekend kan worden, dus is bewust weggelaten in plaats van een
+onbruikbare waarde op te slaan.
+
+**Bewaartermijn**: geen aparte opschoning nodig - de nieuwe kolommen
+staan op dezelfde rijen als de bestaande `reports`/`moderation_actions`
+en worden dus automatisch meegenomen door `cleanup_expired_data()`'s
+bestaande 24-maanden-verwijdering (zie
+"Moderatiebeslissingen-logboek"/`0045_cleanup_expired_data.sql`
+hierboven). De migratie bevat hiervoor een zelfcontrole die bevestigt dat
+`cleanup_expired_data()`'s broncode nog steeds zowel `reports` als
+`moderation_actions` opschoont.
+
+**App-UI**:
+- `ChatDetailScreen.tsx`: een lang indrukken op een bericht van de ander
+  (niet op je eigen berichten) opent een keuze `"Dit bericht
+  rapporteren"`, die `ReportModal` opent met `contentType="message"` en
+  `contentId=<message.id>`. De bestaande dagelijkse rapportagelimiet en
+  foutafhandeling (`fetchReportsDailyStatus()`, zie "Moderatie
+  (rapporteren & blokkeren)" hierboven) blijven ongewijzigd van
+  toepassing.
+- `PostCard.tsx` krijgt een optionele `onReport`-prop (een vlag-icoon,
+  alleen zichtbaar bij een post die niet van de huidige gebruiker zelf
+  is - zelfde patroon als de bestaande `onDelete`/`isOwnPost`-guard).
+  `PostsFeedScreen.tsx` en `HomeScreen.tsx`'s Connecties-tab geven deze
+  door en openen `ReportModal` met `contentType="post"`.
+- `ReportModal.tsx`/`createReport()` (`lib/api.ts`) krijgen hiervoor twee
+  nieuwe optionele parameters, `contentType`/`contentId` - puur om aan te
+  geven *welke* inhoud het betreft; de daadwerkelijke snapshot komt zoals
+  hierboven beschreven altijd van de trigger, nooit van deze parameters
+  zelf.
+
+**Moderator-inzage** (`ModerationScreen.tsx`): elke openstaande melding
+toont nu het type (`"Bericht"`/`"Prikbordbericht"`, een profielmelding
+toont niets extra), de snapshot (indien aanwezig), en - alleen wanneer er
+een `content_image_path` bij hoort - een knop `"Bekijk afbeelding"`.
+
+**chat-images blijft privé, ook voor de moderator.** Sinds
+`0047_private_storage.sql` is die bucket alleen leesbaar voor de twee
+deelnemers van de match zelf - de moderator krijgt daar bewust **geen**
+algemene uitzondering op (dat zou elke chatfoto in de app voor de
+moderator leesbaar maken, ook zonder enige melding). In plaats daarvan
+geeft de nieuwe Edge Function `supabase/functions/moderation-evidence`
+een 5 minuten geldige ondertekende link terug, voor uitsluitend het ene
+pad dat bij de opgevraagde melding hoort:
+1. Herverifieert (met de aanroeper's eigen JWT, zelfde patroon als
+   `send-moderation-decision`) dat de aanroeper daadwerkelijk
+   `is_moderator()` is.
+2. Zoekt de `reports`-rij op met de service-role, weigert als
+   `content_type !== 'message'` of er geen `content_image_path` is.
+3. Ondertekent, eveneens met de service-role, alleen dat ene pad in
+   `chat-images` voor 5 minuten (`createSignedUrl`).
+
+Net als `delete-account`/`send-moderation-decision`/
+`withdraw-subscription` moet deze functie **met** JWT-verificatie
+gedeployed worden (dus **zonder** `--no-verify-jwt`):
+
+```bash
+supabase functions deploy moderation-evidence
+```
+
+Vereist geen nieuwe secrets - gebruikt dezelfde
+`SUPABASE_SERVICE_ROLE_KEY` die al voor elke andere Edge Function in dit
+project is ingesteld.
+
+**Motiveringsmail** (`send-moderation-decision`): `recordModerationAction()`
+kopieert `content_type`/`content_id` van de melding naar het logboek
+(`ModerationActionModal.tsx` geeft dit door); de functie leest
+`content_type` mee terug en voegt, via de nieuwe pure functie
+`contentTypeText()`, hooguit één extra zin aan de mail toe
+(`"Dit ging over: een bericht/een prikbordbericht/je profiel."`) -
+nooit de snapshot of de inhoud zelf. Nieuwe Deno-tests hiervoor staan in
+`buildEmail.test.ts` (zelfde "kon niet lokaal uitgevoerd worden"-
+voorbehoud als de rest van dat bestand - zie hieronder).
+
+**Getest**: lokaal (los Postgres-schema met `profiles`/`matches`/
+`messages`/`posts`/`reports`/`moderation_actions`, zelfde opzet als
+eerdere migraties in deze README) - de migratie draait idempotent. Zes
+scenario's bevestigd: (1) een legitieme melding over een bericht uit de
+eigen match vult de snapshot en het afbeeldingspad correct aan; (2) een
+melding over een bericht uit een match waar de melder géén deelnemer van
+is wordt geweigerd met een duidelijke foutmelding; (3) een melding met
+een `reported_id` die niet de echte afzender is wordt geweigerd; (4) een
+client die `content_snapshot`/`content_image_path` zelf probeert te
+zetten krijgt een `permission denied` - de database weigert dit al vóór
+de trigger ook maar draait; (5) een profielmelding (standaard
+`content_type`) krijgt nooit een snapshot; (6) een prikbordbericht-
+melding zonder enige relatie tot de auteur (geen eigen post, geen match)
+wordt geweigerd. `npx tsc --noEmit` blijft schoon. De nieuwe Edge
+Functions (`moderation-evidence`, de uitbreiding van
+`send-moderation-decision`) en een live tik-test op een device konden
+niet getest worden in deze sandbox (geen netwerktoegang tot Supabase) -
+zie het testplan in de bijbehorende PR-beschrijving voor een handmatige
+iPhone-test met twee accounts.
+
+**Let op bij het draaien van deze migratie**: `0048_reports_content_link.sql`
+wordt **niet** automatisch uitgevoerd door deze PR - draai hem handmatig
+in de Supabase SQL Editor na het mergen, net als elke eerdere migratie in
+dit overzicht.
+
 ## Scripts
 
 - `npm start` — start de Expo dev server
