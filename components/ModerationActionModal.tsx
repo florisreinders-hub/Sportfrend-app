@@ -40,6 +40,7 @@ type Props = {
   contentType?: "profile" | "message" | "post" | null;
   contentId?: string | null;
   beslistDoor: string;
+  /** Na het vastleggen, en nogmaals met dezelfde id zodra 'content_verwijderd' ook echt is uitgevoerd. */
   onRecorded: (action: ModerationAction) => void;
 };
 
@@ -143,6 +144,7 @@ export function ModerationActionModal({
       if (actie === "content_verwijderd") {
         try {
           await applyModerationAction(action.id);
+          onRecorded({ ...action, uitgevoerd_at: new Date().toISOString() });
         } catch (e) {
           console.warn("[ModerationActionModal] Kon content_verwijderd nog niet uitvoeren:", e);
           executionNote = "De content is nog niet verwijderd - probeer het opnieuw via het logboek in Moderatie.";

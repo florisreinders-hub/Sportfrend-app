@@ -19,6 +19,7 @@ import {
   fetchModerationEvidenceUrl,
   fetchOpenReports,
   fetchOpenWithdrawalRequests,
+  fetchOutstandingModerationActions,
   fetchRecentFlaggedContent,
   getDataErrorMessage,
   liftModerationAction,
@@ -43,6 +44,16 @@ function isActiveRestriction(action: ModerationAction): boolean {
     action.opgeheven_at === null &&
     (action.loopt_tot === null || new Date(action.loopt_tot).getTime() > Date.now())
   );
+}
+
+/** Vastgelegd, maar de content is nog niet (aantoonbaar) gewist - zie apply-moderation-action. */
+function isUnexecutedRemoval(action: ModerationAction): boolean {
+  return action.actie === "content_verwijderd" && action.uitgevoerd_at === null;
+}
+
+/** De profiles-RLS kan de naam verbergen (profiel onzichtbaar, blokkade) - het id-begin houdt zulke rijen uit elkaar. */
+function targetLabel(action: ModerationAction): string {
+  return action.target?.full_name ?? `Naam niet beschikbaar (${action.target_user_id.slice(0, 8)})`;
 }
 
 const STALE_REPORT_HOURS = 48;
@@ -71,12 +82,10 @@ export default function ModerationScreen({ navigation }: Props) {
   const [flagged, setFlagged] = useState<ModerationFlaggedContent[]>([]);
   const [withdrawals, setWithdrawals] = useState<ModerationWithdrawalRequest[]>([]);
   const [busyId, setBusyId] = useState<string | null>(null);
-  // Per report_id - zie fetchModerationActionsForReports() (lib/api.ts).
-  // Gevuld na het laden van reports zelf (heeft de id's nodig), en
-  // bijgewerkt zodra ModerationActionModal een nieuwe beslissing
-  // vastlegt (onActionRecorded), zonder het hele overzicht opnieuw te
-  // laden.
-  const [actionsByReport, setActionsByReport] = useState<Record<string, ModerationAction[]>>({});
+  // Eén lijst voor alle plekken: de twee secties bovenaan en het logboek
+  // per melding filteren hier allemaal uit, dus een wijziging op de ene
+  // plek is vanzelf ook op de andere zichtbaar.
+  const [actions, setActions] = useState<ModerationAction[]>([]);
   const [actionTarget, setActionTarget] = useState<{
     targetUserId: string;
     targetName: string;
@@ -108,20 +117,15 @@ export default function ModerationScreen({ navigation }: Props) {
       return;
     }
     setLoading(true);
-    Promise.all([fetchOpenReports(), fetchRecentFlaggedContent(), fetchOpenWithdrawalRequests()])
-      .then(([r, f, w]) => {
+    Promise.all([fetchOpenReports(), fetchRecentFlaggedContent(), fetchOpenWithdrawalRequests(), fetchOutstandingModerationActions()])
+      .then(async ([r, f, w, outstanding]) => {
+        const forReports = await fetchModerationActionsForReports(r.map((report) => report.id));
         setReports(r);
         setFlagged(f);
         setWithdrawals(w);
-        return fetchModerationActionsForReports(r.map((report) => report.id));
-      })
-      .then((actions) => {
-        const grouped: Record<string, ModerationAction[]> = {};
-        for (const action of actions) {
-          if (!action.report_id) continue;
-          (grouped[action.report_id] ??= []).push(action);
-        }
-        setActionsByReport(grouped);
+        // Een maatregel van een openstaande melding zit in beide resultaten.
+        const byId = new Map([...outstanding, ...forReports].map((action) => [action.id, action]));
+        setActions([...byId.values()].sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()));
       })
       .catch((e) => {
         console.warn("[ModerationScreen] Kon overzicht niet laden:", e);
@@ -130,21 +134,11 @@ export default function ModerationScreen({ navigation }: Props) {
       .finally(() => setLoading(false));
   }, [isModerator]);
 
-  const onActionRecorded = (action: ModerationAction) => {
-    if (!action.report_id) return;
-    setActionsByReport((prev) => ({
-      ...prev,
-      [action.report_id as string]: [action, ...(prev[action.report_id as string] ?? [])],
-    }));
-  };
-
-  /** Vervangt één rij in actionsByReport door een bijgewerkte versie - voor "Maatregel opheffen"/"Opnieuw proberen" hieronder. */
-  const replaceAction = (updated: ModerationAction) => {
-    if (!updated.report_id) return;
-    setActionsByReport((prev) => ({
-      ...prev,
-      [updated.report_id as string]: (prev[updated.report_id as string] ?? []).map((a) => (a.id === updated.id ? updated : a)),
-    }));
+  /** Voegt een nieuwe beslissing toe, of vervangt de bestaande rij met dezelfde id. */
+  const upsertAction = (action: ModerationAction) => {
+    setActions((prev) =>
+      prev.some((a) => a.id === action.id) ? prev.map((a) => (a.id === action.id ? action : a)) : [action, ...prev]
+    );
   };
 
   const [liftingId, setLiftingId] = useState<string | null>(null);
@@ -152,7 +146,7 @@ export default function ModerationScreen({ navigation }: Props) {
     setLiftingId(action.id);
     try {
       const updated = await liftModerationAction(action.id);
-      replaceAction(updated);
+      upsertAction(updated);
     } catch (e) {
       Alert.alert("Opheffen mislukt", getDataErrorMessage(e));
     } finally {
@@ -165,13 +159,16 @@ export default function ModerationScreen({ navigation }: Props) {
     setRetryingId(action.id);
     try {
       await applyModerationAction(action.id);
-      replaceAction({ ...action, uitgevoerd_at: new Date().toISOString() });
+      upsertAction({ ...action, uitgevoerd_at: new Date().toISOString() });
     } catch (e) {
       Alert.alert("Uitvoeren mislukt", getDataErrorMessage(e));
     } finally {
       setRetryingId(null);
     }
   };
+
+  const activeRestrictions = actions.filter(isActiveRestriction);
+  const unexecutedRemovals = actions.filter(isUnexecutedRemoval);
 
   const staleReportsCount = reports.filter((r) => Date.now() - new Date(r.created_at).getTime() > STALE_REPORT_HOURS * MS_PER_HOUR).length;
 
@@ -223,6 +220,8 @@ export default function ModerationScreen({ navigation }: Props) {
               await deleteAccount(userId);
               setReports((prev) => prev.filter((r) => r.reported_id !== userId));
               setFlagged((prev) => prev.filter((f) => f.user_id !== userId));
+              // De database wist deze rijen mee (on delete cascade).
+              setActions((prev) => prev.filter((a) => a.target_user_id !== userId));
             } catch (e) {
               Alert.alert("Verwijderen mislukt", getDataErrorMessage(e));
             } finally {
@@ -252,6 +251,53 @@ export default function ModerationScreen({ navigation }: Props) {
         <ActivityIndicator color={colors.primary} style={{ marginTop: spacing.xl }} />
       ) : (
         <ScrollView contentContainerStyle={[styles.scrollContent, { paddingBottom: bottomNavHeight + spacing.md }]}>
+          <Text style={styles.sectionTitle}>Actieve maatregelen ({activeRestrictions.length})</Text>
+          {activeRestrictions.length === 0 ? (
+            <Text style={styles.sectionEmpty}>Geen actieve maatregelen.</Text>
+          ) : (
+            activeRestrictions.map((action) => (
+              <View key={action.id} style={styles.card}>
+                <Text style={styles.cardTitle}>{targetLabel(action)}</Text>
+                <Text style={styles.cardMeta}>
+                  {MODERATION_ACTIE_LABELS[action.actie]} · vanaf {dateFmt(action.created_at)} ·{" "}
+                  {action.loopt_tot ? `tot ${dateFmt(action.loopt_tot)}` : "onbepaald"}
+                </Text>
+                <Text style={styles.cardBody}>Reden: {action.reden_categorie}</Text>
+                <Button
+                  label="Maatregel opheffen"
+                  variant="outline"
+                  onPress={() => onLiftAction(action)}
+                  loading={liftingId === action.id}
+                  disabled={liftingId !== null && liftingId !== action.id}
+                  style={styles.logActionButton}
+                />
+              </View>
+            ))
+          )}
+
+          <Text style={styles.sectionTitle}>Niet uitgevoerde beslissingen ({unexecutedRemovals.length})</Text>
+          {unexecutedRemovals.length === 0 ? (
+            <Text style={styles.sectionEmpty}>Geen niet-uitgevoerde beslissingen.</Text>
+          ) : (
+            unexecutedRemovals.map((action) => (
+              <View key={action.id} style={styles.card}>
+                <Text style={styles.cardTitle}>{targetLabel(action)}</Text>
+                <Text style={styles.cardMeta}>
+                  {MODERATION_ACTIE_LABELS[action.actie]} · vastgelegd {dateFmt(action.created_at)}
+                </Text>
+                <Text style={styles.cardBody}>Reden: {action.reden_categorie}</Text>
+                <Button
+                  label="Opnieuw proberen"
+                  variant="outline"
+                  onPress={() => onRetryExecution(action)}
+                  loading={retryingId === action.id}
+                  disabled={retryingId !== null && retryingId !== action.id}
+                  style={styles.logActionButton}
+                />
+              </View>
+            ))
+          )}
+
           <Text style={styles.sectionTitle}>Openstaande rapportages ({reports.length})</Text>
           {staleReportsCount > 0 ? (
             <Text style={styles.staleWarning}>
@@ -262,113 +308,116 @@ export default function ModerationScreen({ navigation }: Props) {
           {reports.length === 0 ? (
             <Text style={styles.sectionEmpty}>Geen openstaande rapportages.</Text>
           ) : (
-            reports.map((report) => (
-              <View key={report.id} style={styles.card}>
-                <Text style={styles.cardTitle}>
-                  {report.reporter?.full_name ?? "Onbekend"} → {report.reported?.full_name ?? "Onbekend"}
-                </Text>
-                <Text style={styles.cardMeta}>{dateFmt(report.created_at)}</Text>
-                <Text style={styles.cardBody}>Reden: {report.reason}</Text>
-                {report.details ? <Text style={styles.cardBody}>{report.details}</Text> : null}
-                <View style={styles.statusPill}>
-                  <Text style={styles.statusPillText}>{report.status}</Text>
-                </View>
-
-                {report.content_type !== "profile" ? (
-                  <View style={styles.snapshotBox}>
-                    <Text style={styles.snapshotLabel}>{CONTENT_TYPE_LABELS[report.content_type]}</Text>
-                    {report.content_snapshot ? <Text style={styles.snapshotText}>"{report.content_snapshot}"</Text> : null}
-                    {report.content_image_path ? (
-                      <Button
-                        label="Bekijk afbeelding"
-                        variant="outline"
-                        onPress={() => onViewEvidence(report.id)}
-                        loading={evidenceLoadingId === report.id}
-                        disabled={evidenceLoadingId !== null && evidenceLoadingId !== report.id}
-                        style={styles.evidenceButton}
-                      />
-                    ) : null}
+            reports.map((report) => {
+              const reportActions = actions.filter((a) => a.report_id === report.id);
+              return (
+                <View key={report.id} style={styles.card}>
+                  <Text style={styles.cardTitle}>
+                    {report.reporter?.full_name ?? "Onbekend"} → {report.reported?.full_name ?? "Onbekend"}
+                  </Text>
+                  <Text style={styles.cardMeta}>{dateFmt(report.created_at)}</Text>
+                  <Text style={styles.cardBody}>Reden: {report.reason}</Text>
+                  {report.details ? <Text style={styles.cardBody}>{report.details}</Text> : null}
+                  <View style={styles.statusPill}>
+                    <Text style={styles.statusPillText}>{report.status}</Text>
                   </View>
-                ) : null}
 
-                {(actionsByReport[report.id] ?? []).length > 0 ? (
-                  <View style={styles.logBox}>
-                    <Text style={styles.logTitle}>Logboek</Text>
-                    {(actionsByReport[report.id] ?? []).map((action) => (
-                      <View key={action.id} style={styles.logRow}>
-                        <Text style={styles.logEntry}>
-                          {dateFmt(action.created_at)} · {MODERATION_ACTIE_LABELS[action.actie]} ·{" "}
-                          {action.uitzondering_geen_motivering
-                            ? "motivering niet verstuurd (uitzondering)"
-                            : action.motivering_verstuurd_at
-                              ? "motivering verstuurd"
-                              : "motivering (nog) niet verstuurd"}
-                          {isActiveRestriction(action)
-                            ? ` · actief tot ${action.loopt_tot ? dateFmt(action.loopt_tot) : "onbepaald"}`
-                            : ""}
-                        </Text>
-                        {isActiveRestriction(action) ? (
-                          <Button
-                            label="Maatregel opheffen"
-                            variant="outline"
-                            onPress={() => onLiftAction(action)}
-                            loading={liftingId === action.id}
-                            disabled={liftingId !== null && liftingId !== action.id}
-                            style={styles.logActionButton}
-                          />
-                        ) : null}
-                        {action.actie === "content_verwijderd" && action.uitgevoerd_at === null ? (
-                          <>
-                            <Text style={styles.executionWarning}>Nog niet uitgevoerd.</Text>
+                  {report.content_type !== "profile" ? (
+                    <View style={styles.snapshotBox}>
+                      <Text style={styles.snapshotLabel}>{CONTENT_TYPE_LABELS[report.content_type]}</Text>
+                      {report.content_snapshot ? <Text style={styles.snapshotText}>"{report.content_snapshot}"</Text> : null}
+                      {report.content_image_path ? (
+                        <Button
+                          label="Bekijk afbeelding"
+                          variant="outline"
+                          onPress={() => onViewEvidence(report.id)}
+                          loading={evidenceLoadingId === report.id}
+                          disabled={evidenceLoadingId !== null && evidenceLoadingId !== report.id}
+                          style={styles.evidenceButton}
+                        />
+                      ) : null}
+                    </View>
+                  ) : null}
+
+                  {reportActions.length > 0 ? (
+                    <View style={styles.logBox}>
+                      <Text style={styles.logTitle}>Logboek</Text>
+                      {reportActions.map((action) => (
+                        <View key={action.id} style={styles.logRow}>
+                          <Text style={styles.logEntry}>
+                            {dateFmt(action.created_at)} · {MODERATION_ACTIE_LABELS[action.actie]} ·{" "}
+                            {action.uitzondering_geen_motivering
+                              ? "motivering niet verstuurd (uitzondering)"
+                              : action.motivering_verstuurd_at
+                                ? "motivering verstuurd"
+                                : "motivering (nog) niet verstuurd"}
+                            {isActiveRestriction(action)
+                              ? ` · actief tot ${action.loopt_tot ? dateFmt(action.loopt_tot) : "onbepaald"}`
+                              : ""}
+                          </Text>
+                          {isActiveRestriction(action) ? (
                             <Button
-                              label="Opnieuw proberen"
+                              label="Maatregel opheffen"
                               variant="outline"
-                              onPress={() => onRetryExecution(action)}
-                              loading={retryingId === action.id}
-                              disabled={retryingId !== null && retryingId !== action.id}
+                              onPress={() => onLiftAction(action)}
+                              loading={liftingId === action.id}
+                              disabled={liftingId !== null && liftingId !== action.id}
                               style={styles.logActionButton}
                             />
-                          </>
-                        ) : null}
-                      </View>
-                    ))}
-                  </View>
-                ) : null}
+                          ) : null}
+                          {isUnexecutedRemoval(action) ? (
+                            <>
+                              <Text style={styles.executionWarning}>Nog niet uitgevoerd.</Text>
+                              <Button
+                                label="Opnieuw proberen"
+                                variant="outline"
+                                onPress={() => onRetryExecution(action)}
+                                loading={retryingId === action.id}
+                                disabled={retryingId !== null && retryingId !== action.id}
+                                style={styles.logActionButton}
+                              />
+                            </>
+                          ) : null}
+                        </View>
+                      ))}
+                    </View>
+                  ) : null}
 
-                <View style={styles.actions}>
+                  <View style={styles.actions}>
+                    <Button
+                      label="Afgehandeld"
+                      variant="outline"
+                      onPress={() => onResolveReport(report)}
+                      loading={busyId === report.id}
+                      disabled={busyId !== null && busyId !== report.id}
+                      style={styles.actionButton}
+                    />
+                    <Button
+                      label="Verwijder gebruiker"
+                      variant="danger"
+                      onPress={() => onDeleteUser(report.reported_id, report.reported?.full_name ?? "deze gebruiker")}
+                      loading={busyId === report.reported_id}
+                      disabled={busyId !== null && busyId !== report.reported_id}
+                      style={styles.actionButton}
+                    />
+                  </View>
                   <Button
-                    label="Afgehandeld"
-                    variant="outline"
-                    onPress={() => onResolveReport(report)}
-                    loading={busyId === report.id}
-                    disabled={busyId !== null && busyId !== report.id}
-                    style={styles.actionButton}
-                  />
-                  <Button
-                    label="Verwijder gebruiker"
-                    variant="danger"
-                    onPress={() => onDeleteUser(report.reported_id, report.reported?.full_name ?? "deze gebruiker")}
-                    loading={busyId === report.reported_id}
-                    disabled={busyId !== null && busyId !== report.reported_id}
-                    style={styles.actionButton}
+                    label="Beslissing vastleggen"
+                    variant="ghost"
+                    onPress={() =>
+                      setActionTarget({
+                        targetUserId: report.reported_id,
+                        targetName: report.reported?.full_name ?? "deze gebruiker",
+                        reportId: report.id,
+                        contentType: report.content_type,
+                        contentId: report.content_id,
+                      })
+                    }
+                    style={styles.logButton}
                   />
                 </View>
-                <Button
-                  label="Beslissing vastleggen"
-                  variant="ghost"
-                  onPress={() =>
-                    setActionTarget({
-                      targetUserId: report.reported_id,
-                      targetName: report.reported?.full_name ?? "deze gebruiker",
-                      reportId: report.id,
-                      contentType: report.content_type,
-                      contentId: report.content_id,
-                    })
-                  }
-                  style={styles.logButton}
-                />
-              </View>
-            ))
+              );
+            })
           )}
 
           <Text style={styles.sectionTitle}>Herroepingsverzoeken ({withdrawals.length})</Text>
@@ -459,7 +508,7 @@ export default function ModerationScreen({ navigation }: Props) {
           contentType={actionTarget.contentType}
           contentId={actionTarget.contentId}
           beslistDoor={session.user.id}
-          onRecorded={onActionRecorded}
+          onRecorded={upsertAction}
         />
       ) : null}
 

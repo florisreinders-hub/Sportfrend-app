@@ -1623,6 +1623,38 @@ export async function fetchModerationActionsForReports(reportIds: string[]): Pro
   return (data ?? []) as unknown as ModerationAction[];
 }
 
+/**
+ * Alle maatregelen die nog aandacht van de moderator kunnen vragen, los
+ * van de status (of het bestaan) van een melding: actieve beperkingen en
+ * schorsingen, plus nog niet uitgevoerde 'content_verwijderd'-
+ * beslissingen. Rechtstreeks uit moderation_actions, bewust zonder join
+ * op reports: report_id kan null zijn en een afgehandelde melding staat
+ * niet meer in fetchOpenReports(). `target` is een left join en kan null
+ * zijn wanneer de profiles-RLS het profiel verbergt (bv. profile_visible
+ * = false, of een blokkade) - de rij zelf komt dan nog steeds mee.
+ */
+export async function fetchOutstandingModerationActions(): Promise<ModerationAction[]> {
+  const columns = `${MODERATION_ACTION_COLUMNS}, target:profiles!moderation_actions_target_user_id_fkey(${PROFILE_COLUMNS})`;
+  const [active, unexecuted] = await Promise.all([
+    supabase
+      .from("moderation_actions")
+      .select(columns)
+      .in("actie", ["beperking", "schorsing"])
+      .is("opgeheven_at", null)
+      .or(`loopt_tot.is.null,loopt_tot.gt.${new Date().toISOString()}`)
+      .order("created_at", { ascending: false }),
+    supabase
+      .from("moderation_actions")
+      .select(columns)
+      .eq("actie", "content_verwijderd")
+      .is("uitgevoerd_at", null)
+      .order("created_at", { ascending: false }),
+  ]);
+  if (active.error) throw active.error;
+  if (unexecuted.error) throw unexecuted.error;
+  return [...(active.data ?? []), ...(unexecuted.data ?? [])] as unknown as ModerationAction[];
+}
+
 export type RecordModerationActionInput = {
   reportId: string | null;
   targetUserId: string;
