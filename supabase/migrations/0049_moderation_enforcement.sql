@@ -96,14 +96,39 @@
 --    (die de rest van de app toch niet in komt zolang SuspendedScreen
 --    de navigatie blokkeert, zie de app-kant). has_posts_access() en de
 --    overige voorwaarden blijven ongewijzigd.
--- 9. Rechten: elke nieuwe functie krijgt een EXPLICIETE revoke/grant-
---    regel (Supabase geeft nieuwe functies standaard EXECUTE aan
---    PUBLIC, dus zonder een revoke zou dat ook anon/authenticated
---    raken) - zie de toelichting per functie hierboven voor wie wat wel/
---    niet krijgt. moderation_actions zelf heeft, zoals al sinds 0043/
---    0044, alleen tabel-brede grants voor authenticated (RLS is de echte
---    grens) - de drie nieuwe kolommen hebben dus vanzelf dezelfde
---    rechten als elke bestaande kolom, geen aparte grant nodig.
+-- 9. Rechten: elke nieuwe, niet-trigger-functie krijgt een EXPLICIETE
+--    revoke/grant-regel. Op Supabase is "revoke ... from public" ALLEEN
+--    niet genoeg: het platform zet zelf default privileges die
+--    authenticated/anon rechtstreeks EXECUTE geven op elke nieuwe
+--    functie, los van/bovenop wat PUBLIC al zou geven (zelfde fout/
+--    fix als 0045_cleanup_expired_data.sql - "revoke ... from public,
+--    anon, authenticated" moet alle drie expliciet noemen). Een lokale
+--    test tegen gewone Postgres (zonder die Supabase-specifieke default
+--    privileges) ziet dit verschil niet en kan dus "revoke ... from
+--    public" alleen laten lijken alsof het werkt - zie de PR-
+--    beschrijving voor hoe dit alsnog lokaal reproduceerbaar is gemaakt
+--    (alter default privileges ... grant execute on functions to anon,
+--    authenticated, vóór het draaien van deze migratie in een testdatabase).
+--    De vier trigger-functies hieronder (before_insert_moderation_action,
+--    enforce_moderation_before_write, enforce_suspension_on_swipe)
+--    krijgen BEWUST geen eigen revoke/grant: Postgres weigert een
+--    functie van het pseudo-type `trigger` sowieso rechtstreeks via SQL
+--    aan te roepen ("trigger functions can only be called as triggers"),
+--    los van welk EXECUTE-recht een rol erop zou hebben - dat is dus al
+--    structureel afgedwongen, niet iets wat een grant/revoke hier nog
+--    zou kunnen veranderen. Zelfde reden waarom geen enkele eerdere
+--    trigger-functie in dit project (flag_content_if_needed(),
+--    fill_report_content_snapshot(), notify_on_moderation_action(), ...)
+--    een eigen revoke/grant heeft - dit bestand blijft consistent met
+--    die conventie. discover_profiles() is hier opnieuw neergezet (zelfde
+--    signatuur) maar NIET opnieuw ge-revoked/ge-grant - dat was al vóór
+--    deze migratie niet aan anon gerevoked (sinds 0001_init.sql, nooit
+--    gewijzigd) en valt buiten de scope van deze fix (zie de toelichting
+--    per functie hierboven voor wie wat wel/niet krijgt).
+--    moderation_actions zelf heeft, zoals al sinds 0043/0044, alleen
+--    tabel-brede grants voor authenticated (RLS is de echte grens) - de
+--    drie nieuwe kolommen hebben dus vanzelf dezelfde rechten als elke
+--    bestaande kolom, geen aparte grant nodig.
 --
 -- ═══════════════════════════════════════════════════════════════════════
 -- Wat hier NIET gebeurt (zie de app-kant / de losse Edge Function)
@@ -157,7 +182,14 @@ as $$
   );
 $$;
 
-revoke all on function public.is_moderator_account(uuid) from public;
+-- `revoke ... from public` alleen is NIET genoeg op Supabase: het
+-- platform zet zelf default privileges die authenticated/anon
+-- rechtstreeks EXECUTE geven op elke nieuwe functie, los van wat PUBLIC
+-- al zou geven (zie 0045_cleanup_expired_data.sql's toelichting hierover
+-- - dezelfde fout sloop hier aanvankelijk weer in). Daarom hier en bij
+-- elke andere "intern/beperkt"-functie in dit bestand altijd expliciet
+-- ook van anon en authenticated revoken.
+revoke all on function public.is_moderator_account(uuid) from public, anon, authenticated;
 
 -- ─────────────────────────────────────────────────────────────────────────
 -- 3. BEFORE INSERT-trigger op moderation_actions: verbiedt zelf-beperken/
@@ -213,7 +245,7 @@ as $$
   limit 1;
 $$;
 
-revoke all on function public.active_restriction(uuid) from public;
+revoke all on function public.active_restriction(uuid) from public, anon, authenticated;
 
 -- ─────────────────────────────────────────────────────────────────────────
 -- 5. is_account_suspended(uid) - zie module-doc §4. WEL aan authenticated
@@ -229,7 +261,7 @@ as $$
   select exists (select 1 from public.active_restriction(p_uid) where actie = 'schorsing');
 $$;
 
-revoke all on function public.is_account_suspended(uuid) from public;
+revoke all on function public.is_account_suspended(uuid) from public, anon, authenticated;
 grant execute on function public.is_account_suspended(uuid) to authenticated;
 
 -- ─────────────────────────────────────────────────────────────────────────
@@ -247,7 +279,7 @@ as $$
   from public.active_restriction(auth.uid()) ar;
 $$;
 
-revoke all on function public.my_moderation_status() from public;
+revoke all on function public.my_moderation_status() from public, anon, authenticated;
 grant execute on function public.my_moderation_status() to authenticated;
 
 -- ─────────────────────────────────────────────────────────────────────────
