@@ -63,15 +63,32 @@ export default function NewPostScreen({ navigation, route }: Props) {
     setError(null);
 
     setPosting(true);
+
+    // imageUri is een lokale bestands-URI van de ImagePicker - eerst naar
+    // de private "post-images"-bucket uploaden (0050_post_images_storage.sql)
+    // en pas het resulterende opslagpad meegeven aan createPost(). Dit was
+    // voorheen de bug: imageUri zelf werd rechtstreeks in posts.image_url
+    // opgeslagen, wat voor iedere andere gebruiker (en zelfs een andere
+    // sessie op dit toestel) nooit een bruikbare afbeelding opleverde.
+    //
+    // Een losse try/catch om deze stap heen (in plaats van gewoon in de
+    // grote try hieronder): zodat een mislukte upload een eigen, duidelijk
+    // herkenbare melding krijgt ("Foto uploaden mislukt: ...") in plaats
+    // van hetzelfde generieke berichtje als elke andere fout, én zodat
+    // createPost() hierna gegarandeerd niet meer aangeroepen wordt - nooit
+    // een half geplaatst bericht (tekst zonder de bedoelde foto).
+    let imagePath: string | undefined;
+    if (imageUri) {
+      try {
+        imagePath = await uploadPostImage(session.user.id, imageUri);
+      } catch (e) {
+        setError(`Foto uploaden mislukt: ${getDataErrorMessage(e)}`);
+        setPosting(false);
+        return;
+      }
+    }
+
     try {
-      // imageUri is een lokale bestands-URI van de ImagePicker - eerst
-      // naar de private "post-images"-bucket uploaden (0050_post_images_storage.sql)
-      // en pas het resulterende opslagpad meegeven aan createPost(). Dit
-      // was voorheen de bug: imageUri zelf werd rechtstreeks in
-      // posts.image_url opgeslagen, wat voor iedere andere gebruiker
-      // (en zelfs een andere sessie op dit toestel) nooit een bruikbare
-      // afbeelding opleverde.
-      const imagePath = imageUri ? await uploadPostImage(session.user.id, imageUri) : undefined;
       await createPost(session.user.id, body.trim(), {
         imageUrl: imagePath,
         sport,
@@ -116,7 +133,17 @@ export default function NewPostScreen({ navigation, route }: Props) {
             style={styles.bodyInput}
           />
 
-          {imageUri ? <Image source={{ uri: imageUri }} style={styles.imagePreview} /> : null}
+          {imageUri ? (
+            <View style={styles.imagePreviewWrap}>
+              <Pressable onPress={pickImage}>
+                <Image source={{ uri: imageUri }} style={styles.imagePreview} />
+              </Pressable>
+              <Pressable onPress={() => setImageUri(null)} hitSlop={8} style={styles.removeImageButton}>
+                <Ionicons name="close" size={18} color={colors.white} />
+              </Pressable>
+              <Text style={styles.imagePreviewHint}>Tik op de foto om een andere te kiezen</Text>
+            </View>
+          ) : null}
 
           <View style={styles.toolRow}>
             <Pressable onPress={pickImage} style={styles.toolButton}>
@@ -204,11 +231,30 @@ const styles = StyleSheet.create({
     textAlignVertical: "top",
     paddingTop: spacing.sm,
   },
-  imagePreview: {
+  imagePreviewWrap: {
     marginHorizontal: spacing.md,
+  },
+  imagePreview: {
     height: 160,
     borderRadius: radii.sm,
     backgroundColor: colors.surface,
+  },
+  removeImageButton: {
+    position: "absolute",
+    top: spacing.xs,
+    right: spacing.xs,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: "rgba(0,0,0,0.55)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  imagePreviewHint: {
+    fontFamily: fonts.body,
+    fontSize: fontSizes.xs,
+    color: colors.textSecondary,
+    marginTop: 4,
   },
   toolRow: {
     flexDirection: "row",
