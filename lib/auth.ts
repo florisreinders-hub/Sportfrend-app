@@ -1,7 +1,11 @@
 import { AuthError, isAuthWeakPasswordError } from "@supabase/supabase-js";
 import { supabase } from "./supabase";
 import { getAuthRedirectUrl } from "./deepLinking";
+import { clearPushToken } from "./notifications";
 import { CHECK_SPAM_FOLDER_HINT } from "@/constants/messages";
+
+/** Hoe lang signOut() hieronder op clearPushToken() wacht - uitloggen mag hier nooit op blijven hangen. */
+const CLEAR_PUSH_TOKEN_TIMEOUT_MS = 2000;
 
 export async function signInWithEmail(email: string, password: string) {
   return supabase.auth.signInWithPassword({ email, password });
@@ -37,7 +41,37 @@ export async function resendConfirmationEmail(email: string) {
   });
 }
 
+/**
+ * Wist eerst het push-token van dit toestel, dan pas uitloggen - in die
+ * volgorde, want clearPushToken() (lib/notifications.ts) doet een
+ * gewone UPDATE op profiles die, zoals elke RLS-policy hier, `auth.uid()
+ * = id` vereist. Na supabase.auth.signOut() is auth.uid() al null, dus
+ * elke poging daarna faalt onherroepelijk met "42501 permission denied
+ * for table profiles" en de token blijft aan dit (nu uitgelogde) account
+ * hangen - zodat een volgende push voor de vorige gebruiker nog steeds op
+ * dit toestel zou binnenkomen. Elk scherm met een uitlogknop
+ * (SettingsScreen.tsx, MenuScreen.tsx, SuspendedScreen.tsx) roept
+ * uitsluitend deze functie aan, dus de fix hoeft maar op één plek.
+ *
+ * Kort getimed (CLEAR_PUSH_TOKEN_TIMEOUT_MS): clearPushToken() faalt zelf
+ * ook al stil (console.warn, geen foutmelding naar de gebruiker), maar
+ * een trage/hangende request mag uitloggen zelf nooit blokkeren - vandaar
+ * de race met een timeout in plaats van een kale await.
+ *
+ * lib/AuthContext.tsx's onAuthStateChange-afhandeling roept
+ * clearPushToken() voor de volledigheid nog steeds zelf aan zodra de
+ * sessie wegvalt (bv. een sessie die buiten deze functie om verloopt/
+ * ongeldig wordt) - dat blijft puur een vangnet. In het normale pad
+ * hierboven is de token dan al gewist, dus die latere aanroep is een
+ * no-op (en faalt, net als voorheen, stil als de rij al niets te wissen
+ * heeft).
+ */
 export async function signOut() {
+  const { data } = await supabase.auth.getSession();
+  const userId = data.session?.user?.id;
+  if (userId) {
+    await Promise.race([clearPushToken(userId), new Promise((resolve) => setTimeout(resolve, CLEAR_PUSH_TOKEN_TIMEOUT_MS))]);
+  }
   return supabase.auth.signOut();
 }
 

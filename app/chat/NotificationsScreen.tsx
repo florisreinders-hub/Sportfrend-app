@@ -1,5 +1,5 @@
 import React, { useCallback, useState } from "react";
-import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Alert, FlatList, Pressable, StyleSheet, Text, View } from "react-native";
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { useFocusEffect } from "@react-navigation/native";
 import { Ionicons } from "@expo/vector-icons";
@@ -13,6 +13,7 @@ import { useAuth } from "@/lib/AuthContext";
 import { AppNotification, fetchNotifications, formatConversationTimestamp, getDataErrorMessage, markNotificationRead } from "@/lib/api";
 import { avatarPlaceholder } from "@/constants/placeholders";
 import { getSignedUrls } from "@/lib/storage";
+import { MODERATOR_EMAIL } from "@/constants/moderator";
 
 type Props = NativeStackScreenProps<RootStackParamList, "Notifications">;
 
@@ -50,6 +51,7 @@ function iconForNotification(type: AppNotification["type"]): keyof typeof Ionico
 export default function NotificationsScreen({ navigation }: Props) {
   const { session } = useAuth();
   const userId = session?.user?.id;
+  const isModerator = session?.user?.email === MODERATOR_EMAIL;
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -91,17 +93,25 @@ export default function NotificationsScreen({ navigation }: Props) {
     });
 
     // 'moderation_update'/'moderation_decision'/'report_received' hebben
-    // geen chat/match om naartoe te navigeren (net als een match/bericht-
-    // melding waarvan de match inmiddels niet meer bestaat, bv. na
-    // "Vriend verwijderen" - otherUser is dan null) - in alle gevallen
-    // blijft het bij alleen markeren als gelezen.
-    if (
-      notification.type === "moderation_update" ||
-      notification.type === "moderation_decision" ||
-      notification.type === "report_received" ||
-      !notification.otherUser
-    )
+    // voor een gewone gebruiker geen chat/scherm om naartoe te navigeren -
+    // blijft bij markeren als gelezen. Voor de moderator zelf (bv. een
+    // eigen, eerder ingediende melding die nu is afgehandeld) is het
+    // moderatieoverzicht wel een zinnige bestemming.
+    if (notification.type === "moderation_update" || notification.type === "moderation_decision" || notification.type === "report_received") {
+      if (isModerator) {
+        navigation.navigate("Moderation");
+      }
       return;
+    }
+
+    // 'match'/'message' waarvan de match inmiddels niet meer bestaat (bv.
+    // na "Vriend verwijderen" door de ander) - otherUser is dan null. Dit
+    // was eerder een stille no-op, wat als "er gebeurt niets" aanvoelde -
+    // toon in plaats daarvan een korte, niet-technische melding.
+    if (!notification.otherUser) {
+      Alert.alert("Niet meer beschikbaar", "Dit gesprek bestaat niet meer.");
+      return;
+    }
 
     navigation.navigate("ChatDetail", {
       chatId: notification.reference_id,

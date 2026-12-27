@@ -30,6 +30,7 @@ import {
   fetchSharedSport,
   fetchTrainings,
   getDataErrorMessage,
+  markMatchMessageNotificationsRead,
   Message,
   respondToTraining,
   sendMessage,
@@ -129,6 +130,17 @@ export default function ChatDetailScreen({ route, navigation }: Props) {
     load();
     refreshPlan();
 
+    // Zodra deze chat geopend wordt, zijn de ongelezen 'message'-meldingen
+    // voor deze match feitelijk ook gelezen - markeer ze zo, zodat het
+    // envelop-icoon in TopBar.tsx (fetchUnreadNotificationCounts()) meteen
+    // weer klopt zodra de gebruiker terug navigeert. Fire-and-forget,
+    // nooit iets aan de gebruiker tonen bij een mislukking.
+    if (session?.user) {
+      markMatchMessageNotificationsRead(session.user.id, chatId).catch((e) =>
+        console.warn("[ChatDetailScreen] Kon berichtmeldingen niet als gelezen markeren:", e)
+      );
+    }
+
     // Realtime: any message another participant inserts into this match
     // shows up immediately, no refresh needed. Our own sends are appended
     // locally in onSend instead of waiting for this event to round-trip.
@@ -172,7 +184,7 @@ export default function ChatDetailScreen({ route, navigation }: Props) {
       supabase.removeChannel(channel);
       supabase.removeChannel(trainingsChannel);
     };
-  }, [chatId, load, refreshPlan]);
+  }, [chatId, load, refreshPlan, session?.user?.id]);
 
   const chatItems = useMemo<ChatItem[]>(() => {
     const items: ChatItem[] = [

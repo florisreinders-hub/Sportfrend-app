@@ -6,7 +6,7 @@ import { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { colors, fonts, fontSizes, spacing } from "@/constants/theme";
 import { RootStackParamList } from "@/navigation/types";
 import { useAuth } from "@/lib/AuthContext";
-import { fetchUnreadNotificationCount } from "@/lib/api";
+import { fetchUnreadNotificationCounts } from "@/lib/api";
 
 const logoMark = require("@/assets/logo-mark.png");
 
@@ -19,20 +19,27 @@ export function TopBar({ title = "SPORTFREND" }: Props) {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const { session } = useAuth();
   const userId = session?.user?.id;
-  const [unreadCount, setUnreadCount] = useState(0);
+  // Twee losse tellers (zie fetchUnreadNotificationCounts() in lib/api.ts):
+  // het envelop-icoon (navigeert al rechtstreeks naar ChatList) telt
+  // alleen ongelezen 'message'-meldingen, het belletje de rest.
+  const [messageCount, setMessageCount] = useState(0);
+  const [otherCount, setOtherCount] = useState(0);
 
   // TopBar is rendered inside many different screens (not itself a
   // navigator screen), but useFocusEffect still works from any descendant
   // of a focused screen - refetches whenever whichever screen currently
   // renders this TopBar comes into focus, e.g. right after backing out of
-  // NotificationsScreen having just marked something read.
+  // NotificationsScreen/ChatDetailScreen having just marked something read.
   useFocusEffect(
     useCallback(() => {
       if (!userId) return;
       let cancelled = false;
-      fetchUnreadNotificationCount(userId)
-        .then((count) => {
-          if (!cancelled) setUnreadCount(count);
+      fetchUnreadNotificationCounts(userId)
+        .then((counts) => {
+          if (!cancelled) {
+            setMessageCount(counts.message);
+            setOtherCount(counts.other);
+          }
         })
         .catch((e) => console.warn("[TopBar] Kon aantal ongelezen meldingen niet ophalen:", e));
       return () => {
@@ -50,14 +57,19 @@ export function TopBar({ title = "SPORTFREND" }: Props) {
       <View style={styles.actions}>
         <Pressable hitSlop={8} onPress={() => navigation.navigate("Notifications")} style={styles.iconButton}>
           <Ionicons name="notifications-outline" size={22} color={colors.black} />
-          {unreadCount > 0 ? (
+          {otherCount > 0 ? (
             <View style={styles.badge}>
-              <Text style={styles.badgeText}>{unreadCount > 99 ? "99+" : unreadCount}</Text>
+              <Text style={styles.badgeText}>{otherCount > 99 ? "99+" : otherCount}</Text>
             </View>
           ) : null}
         </Pressable>
         <Pressable hitSlop={8} onPress={() => navigation.navigate("ChatList")} style={styles.iconButton}>
           <Ionicons name="mail-outline" size={22} color={colors.black} />
+          {messageCount > 0 ? (
+            <View style={styles.badge}>
+              <Text style={styles.badgeText}>{messageCount > 99 ? "99+" : messageCount}</Text>
+            </View>
+          ) : null}
         </Pressable>
       </View>
     </View>
