@@ -726,14 +726,22 @@ export async function fetchNotifications(userId: string, limit = 50): Promise<Ap
   }));
 }
 
-export async function fetchUnreadNotificationCount(userId: string): Promise<number> {
-  const { count, error } = await supabase
-    .from("notifications")
-    .select("id", { count: "exact", head: true })
-    .eq("user_id", userId)
-    .eq("is_read", false);
+export type UnreadNotificationCounts = { message: number; other: number };
+
+/**
+ * Twee losse tellers in plaats van één totaal (TopBar.tsx): `message`
+ * voor het envelop-icoon (dat al rechtstreeks naar ChatList navigeert),
+ * `other` - alle overige types (match/moderation_update/
+ * moderation_decision/report_received) - voor het belletje-icoon. Eén
+ * round trip (alleen `type` opvragen van de ongelezen rijen, zelf
+ * groeperen) in plaats van twee losse `count`-aanvragen.
+ */
+export async function fetchUnreadNotificationCounts(userId: string): Promise<UnreadNotificationCounts> {
+  const { data, error } = await supabase.from("notifications").select("type").eq("user_id", userId).eq("is_read", false);
   if (error) throw error;
-  return count ?? 0;
+  const rows = data ?? [];
+  const message = rows.filter((r) => r.type === "message").length;
+  return { message, other: rows.length - message };
 }
 
 export async function markNotificationRead(notificationId: string): Promise<void> {
@@ -743,6 +751,25 @@ export async function markNotificationRead(notificationId: string): Promise<void
     .eq("id", notificationId)
     .select("id")
     .single();
+  if (error) throw error;
+}
+
+/**
+ * Markeert alle (nog ongelezen) 'message'-meldingen voor één specifieke
+ * match als gelezen - aangeroepen door ChatDetailScreen.tsx zodra die
+ * chat geopend wordt, zodat het envelop-icoon in TopBar.tsx meteen
+ * weer klopt. Geen `.select().single()` zoals markNotificationRead()
+ * hierboven: 0 treffers (geen ongelezen berichtmeldingen voor deze match)
+ * is hier een volkomen normale, geen foutuitkomst.
+ */
+export async function markMatchMessageNotificationsRead(userId: string, matchId: string): Promise<void> {
+  const { error } = await supabase
+    .from("notifications")
+    .update({ is_read: true })
+    .eq("user_id", userId)
+    .eq("type", "message")
+    .eq("reference_id", matchId)
+    .eq("is_read", false);
   if (error) throw error;
 }
 
