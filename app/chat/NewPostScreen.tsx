@@ -12,7 +12,7 @@ import { DatePickerModal } from "@/components/DatePickerModal";
 import { colors, fonts, fontSizes, radii, spacing } from "@/constants/theme";
 import { SPORT_OPTIONS } from "@/constants/sports";
 import { useAuth } from "@/lib/AuthContext";
-import { createPost, formatEventDateTime, getDataErrorMessage } from "@/lib/api";
+import { createPost, formatEventDateTime, getDataErrorMessage, uploadPostImage } from "@/lib/api";
 import { checkContentFilter, showContentFilterBlockedAlert } from "@/lib/contentFilter";
 
 type Props = NativeStackScreenProps<RootStackParamList, "NewPost">;
@@ -64,8 +64,16 @@ export default function NewPostScreen({ navigation, route }: Props) {
 
     setPosting(true);
     try {
+      // imageUri is een lokale bestands-URI van de ImagePicker - eerst
+      // naar de private "post-images"-bucket uploaden (0050_post_images_storage.sql)
+      // en pas het resulterende opslagpad meegeven aan createPost(). Dit
+      // was voorheen de bug: imageUri zelf werd rechtstreeks in
+      // posts.image_url opgeslagen, wat voor iedere andere gebruiker
+      // (en zelfs een andere sessie op dit toestel) nooit een bruikbare
+      // afbeelding opleverde.
+      const imagePath = imageUri ? await uploadPostImage(session.user.id, imageUri) : undefined;
       await createPost(session.user.id, body.trim(), {
-        imageUrl: imageUri ?? undefined,
+        imageUrl: imagePath,
         sport,
         eventDate,
       });

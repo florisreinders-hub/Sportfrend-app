@@ -4,7 +4,18 @@ Dit document geeft een volledig overzicht van welke persoonsgegevens Sportfrend 
 
 **Dit is een technische inventaris, geen juridisch document.** Voor een AVG/GDPR-verwerkersregister, verwerkersovereenkomsten met Supabase/Resend/Expo/RevenueCat/Sentry, en een officiële bewaartermijnenbeleid is juridisch advies nodig - dit document is bedoeld als de feitelijke basis daarvoor.
 
-Laatst bijgewerkt: private Storage-buckets - migratie
+Laatst bijgewerkt: prikbordafbeeldingen daadwerkelijk uploaden - migratie
+`0050_post_images_storage.sql` toegevoegd: nieuwe private Storage-bucket
+`post-images` (zelfde aanpak als `0047_private_storage.sql`: geen publieke
+URL, een ondertekende link per weergave), en `NewPostScreen.tsx` uploadt
+de gekozen foto nu daadwerkelijk daarheen in plaats van de lokale
+bestands-URI van het apparaat in `posts.image_url` te zetten (een eerder
+gevonden, apart gemelde bug - zie §3). `deletePost()`/
+`apply-moderation-action`/`delete-account` ruimen de bijbehorende
+Storage-objecten op. `0048_reports_content_link.sql`'s trigger vult
+`content_image_path` nu ook voor een gerapporteerd prikbordbericht (zie
+§2 `reports`). Zie §3 en README.md's "Private Storage-buckets"-sectie.
+Daarvoor: private Storage-buckets - migratie
 `0047_private_storage.sql` (nog niet uitgevoerd, zie README.md's "Private
 Storage-buckets"-sectie voor de volgorde) zet `profile-photos` en
 `chat-images` op niet-publiek, vervangt de publieke SELECT-policies door
@@ -138,7 +149,7 @@ Alleen een actief Elite-abonnement (`has_elite_access()`, zie §"subscriptions")
 | `content_type`, `content_id` | Nee (welke soort inhoud - `'profile'`/`'message'`/`'post'` - en welke rij er gemeld is, geen inhoud zelf) | - | idem |
 | `content_snapshot`, `content_image_path` | Ja, bevat de letterlijke inhoud van het gemelde bericht/prikbordbericht (max. 2000 tekens) resp. het Storage-pad van een eventuele bijgevoegde afbeelding | Ja (moderatiegegeven over een derde) | idem - verdwijnt automatisch zodra de melding zelf wordt opgeschoond, geen apart mechanisme nodig |
 
-Sinds migratie `0048_reports_content_link.sql` koppelt een melding optioneel aan de specifieke inhoud waarover het gaat (een bericht of een prikbordbericht - een profielmelding blijft zonder koppeling). `content_snapshot`/`content_image_path` worden **uitsluitend server-side** gevuld, door een `BEFORE INSERT`-trigger (`fill_report_content_snapshot()`) die zelf het gemelde bericht/prikbordbericht opzoekt, controleert dat de melder daadwerkelijk toegang tot/een relatie met die inhoud heeft (bij een bericht: deelnemer van dezelfde match; bij een prikbordbericht: auteur zelf of een match met de auteur) en dat de gerapporteerde gebruiker ook echt de afzender/auteur is - de client kan deze twee kolommen niet zelf zetten of vervalsen: `authenticated` heeft op `reports` alleen een kolom-specifiek INSERT-recht op `reporter_id, reported_id, reason, details, match_id, content_type, content_id`, nooit op `content_snapshot`/`content_image_path`. Er wordt bewust alleen het gemelde bericht zelf bewaard, nooit de rest van het gesprek. **Uitzondering:** `content_image_path` wordt bij een prikbordbericht-melding bewust **nooit** gevuld, ook al heeft `posts` een `image_url`-kolom - die bevat een lokaal bestands-pad op het toestel van de auteur, nooit een echt Storage-pad (`NewPostScreen.tsx` uploadt de gekozen foto nooit echt naar een bucket, een al bestaande, apart gemelde bug), dus ondertekenen zou hoe dan ook niet werken.
+Sinds migratie `0048_reports_content_link.sql` koppelt een melding optioneel aan de specifieke inhoud waarover het gaat (een bericht of een prikbordbericht - een profielmelding blijft zonder koppeling). `content_snapshot`/`content_image_path` worden **uitsluitend server-side** gevuld, door een `BEFORE INSERT`-trigger (`fill_report_content_snapshot()`) die zelf het gemelde bericht/prikbordbericht opzoekt, controleert dat de melder daadwerkelijk toegang tot/een relatie met die inhoud heeft (bij een bericht: deelnemer van dezelfde match; bij een prikbordbericht: auteur zelf of een match met de auteur) en dat de gerapporteerde gebruiker ook echt de afzender/auteur is - de client kan deze twee kolommen niet zelf zetten of vervalsen: `authenticated` heeft op `reports` alleen een kolom-specifiek INSERT-recht op `reporter_id, reported_id, reason, details, match_id, content_type, content_id`, nooit op `content_snapshot`/`content_image_path`. Er wordt bewust alleen het gemelde bericht zelf bewaard, nooit de rest van het gesprek. Sinds migratie `0050_post_images_storage.sql` vult de trigger `content_image_path` ook bij een prikbordbericht-melding (kopie van `posts.image_url`, net als bij een bericht) - behalve wanneer die post van vóór die migratie dateert: dan staat er nog een lokaal bestands-pad op het toestel van de auteur in `image_url` (herkenbaar aan "://", wat een echt Storage-pad nooit bevat), en blijft `content_image_path` bewust leeg, want ondertekenen zou daar hoe dan ook niet werken.
 
 Alleen de moderator (`is_moderator()`) kan de snapshot en de afbeelding zien, in `ModerationScreen.tsx`. De afbeelding zelf wordt nooit rechtstreeks getoond vanuit het Storage-pad - `chat-images` is sinds `0047_private_storage.sql` alleen leesbaar voor de twee deelnemers van de betreffende match, en de moderator krijgt daar bewust **geen** algemene uitzondering op. In plaats daarvan geeft de Edge Function `moderation-evidence` (herverifieert zelf `is_moderator()`, gebruikt daarna de service-role) een 5 minuten geldige ondertekende link naar precies dát ene pad.
 
@@ -274,12 +285,13 @@ RLS: de moderator (`is_moderator()`) leest en schrijft alle rijen; de getroffen 
 
 ---
 
-## 3. Supabase Storage (`profile-photos`- en `chat-images`-buckets)
+## 3. Supabase Storage (`profile-photos`-, `chat-images`- en `post-images`-buckets)
 
 | Gegeven | Gevoelig | Bewaartermijn |
 |---|---|---|
 | Profielfoto's, pad `{user_id}/{timestamp}.{ext}` | Ja (beeldmateriaal van de gebruiker) | Sinds de privacyverklaring v4-ronde: **elke upload krijgt nog steeds een nieuw bestand, maar `EditProfileScreen.tsx` ruimt daarna de vorige foto('s) in dezelfde map op** - pas ná een succesvolle upload (best-effort, een mislukte opruiming blokkeert nooit de nieuwe foto en toont geen foutmelding). Voorheen bleven oude foto's onbeperkt staan. Bij accountverwijdering ruimt `delete-account` nog steeds de volledige map van die gebruiker op (vangnet) |
 | Chatafbeeldingen (`chat-images`-bucket), pad `{match_id}/{sender_id}-{timestamp}.{ext}` (sinds `0018_chat_images.sql`) | Ja (beeldmateriaal dat de gebruiker in een chat verstuurt) | Sinds de privacyverklaring v4-ronde: `deleteMatch()` (`lib/api.ts`, "Vriend verwijderen") ruimt nu ook alle chatafbeeldingen van dat match op - **vóórdat** de match-rij zelf verdwijnt, bewust in die volgorde (zie de toelichting hieronder). Voorheen bleven deze bestanden na "Vriend verwijderen" onbeperkt als wees-bestanden staan. `delete-account` blijft daarnaast bij accountverwijdering alle door die gebruiker geüploade chatafbeeldingen opruimen (in elk match waar diegene deel van was) |
+| Prikbordafbeeldingen (`post-images`-bucket, sinds migratie `0050_post_images_storage.sql`), pad `{author_id}/{timestamp}.{ext}` | Ja (beeldmateriaal dat de gebruiker in een prikbordbericht plaatst) | `deletePost()` (`lib/api.ts`, eigen bericht verwijderen) en `apply-moderation-action` (`'content_verwijderd'`) ruimen de bijbehorende afbeelding best-effort op zodra de post-rij verdwijnt. Bij accountverwijdering ruimt `delete-account` de volledige map van die gebruiker op, zelfde patroon als `profile-photos` |
 
 **Bijgewerkt door `0047_private_storage.sql`**: beide buckets zijn niet
 meer publiek leesbaar (`public: false`) - tot die migratie was elke URL
@@ -301,14 +313,23 @@ betreffende match toe. `profiles.avatar_url`/`photo_url` en
 heeft bestaande rijen eenmalig omgezet. `anon` (niet ingelogd) kan geen
 van beide buckets meer lezen, in geen enkele vorm.
 
-**Bijgevonden, apart gemeld (niet hier aangepakt)**: `posts.image_url`
-bevat in de praktijk een **lokale bestands-URI** van het apparaat waarmee
-de post gemaakt is, geen Storage-URL - `NewPostScreen.tsx` uploadt de
-gekozen foto nooit daadwerkelijk naar een bucket (er bestaat ook geen
-aparte "posts"-bucket). Die foto is dus al vóór deze migratie alleen op
-het makende apparaat zichtbaar, voor niemand anders - een al bestaande,
-losse bug, niet veroorzaakt door en niet opgelost in deze ronde. Zie
-README.md's "Private Storage-buckets"-sectie voor de volledige uitleg.
+**Verholpen door `0050_post_images_storage.sql`**: `posts.image_url` bevatte
+tot die migratie altijd een **lokale bestands-URI** van het apparaat
+waarmee de post gemaakt is, geen Storage-pad - `NewPostScreen.tsx`
+uploadde de gekozen foto nooit daadwerkelijk naar een bucket (er bestond
+ook geen aparte "posts"-bucket). Die foto was dus voor niemand anders
+zichtbaar dan de auteur op het eigen apparaat/sessie - een eerder
+gevonden, apart gemelde bug. Sinds `0050_post_images_storage.sql` + de
+bijbehorende app-code (`lib/api.ts`'s `uploadPostImage()`,
+`NewPostScreen.tsx`, `PostCard.tsx`) wordt de foto wél naar de nieuwe
+private "post-images"-bucket geüpload en via een ondertekende link
+getoond, zelfde aanpak als `profile-photos`/`chat-images`. Een post van
+vóór deze fix houdt zijn oude, niet-herleidbare lokale URI (er is geen
+achteraf-conversie mogelijk - die URI was nooit een Storage-pad) -
+`PostCard.tsx` herkent zo'n waarde (bevat altijd "://", een echt pad
+nooit) en toont er bewust niets voor, in plaats van een kapotte
+afbeelding. Zie README.md's "Private Storage-buckets"-sectie voor de
+volledige uitleg.
 
 **Waarom `deleteMatch()` de chatafbeeldingen vóór de match-rij zelf opruimt**: de DELETE-policy "Match participants can delete chat images" (`0018_chat_images.sql`) herverifieert zelf dat de aanroeper deelnemer is van een *bestaand* match-rij (`exists (select 1 from public.matches ...)`). Zodra die rij eenmaal verwijderd is, kan die policy nooit meer slagen - de bestanden zouden dan voor altijd wees-bestanden blijven. `deleteMatch()` ruimt de Storage-bestanden daarom eerst op, en verwijdert pas daarna de match-rij zelf (die op haar beurt via `on delete cascade` de berichten/trainingen van dat match meeneemt, zie hierboven).
 

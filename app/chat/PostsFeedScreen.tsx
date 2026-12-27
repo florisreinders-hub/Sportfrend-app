@@ -14,6 +14,7 @@ import { ReportModal } from "@/components/ReportModal";
 import { colors, fonts, fontSizes, radii, spacing } from "@/constants/theme";
 import { useAuth } from "@/lib/AuthContext";
 import { deletePost, fetchDiscoverDailyStatus, fetchPosts, getDataErrorMessage, toggleLike } from "@/lib/api";
+import { getSignedUrls } from "@/lib/storage";
 
 type Props = NativeStackScreenProps<RootStackParamList, "PostsFeed">;
 
@@ -42,7 +43,19 @@ export default function PostsFeedScreen({ navigation }: Props) {
       const access = status ? status.plan === "premium" : true;
       setHasPostsAccess(access);
       if (access) {
-        setPosts(await fetchPosts());
+        const fetchedPosts = await fetchPosts();
+        setPosts(fetchedPosts);
+        // Eén gebatchte aanvraag voor de hele lijst, niet één per foto -
+        // zie ChatListScreen.tsx voor hetzelfde patroon. PostCard's
+        // StorageImage vindt elk pad dan al in de cache (lib/storage.ts)
+        // staan zodra de kaart zelf mount. Een post van vóór
+        // 0050_post_images_storage.sql (lokale bestands-URI, zie
+        // PostCard.tsx) wordt hier bewust niet meegestuurd - dat zou toch
+        // nooit een bestaand Storage-object zijn.
+        getSignedUrls(
+          "post-images",
+          fetchedPosts.filter((p: any) => p.image_url && !p.image_url.includes("://")).map((p: any) => p.image_url)
+        ).catch(() => {});
       } else {
         setPosts([]);
       }

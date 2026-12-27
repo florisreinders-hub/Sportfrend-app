@@ -1,16 +1,19 @@
 // Supabase Edge Function: geeft de moderator een kort geldige
 // ondertekende link naar de afbeelding bij een melding (ModerationScreen.tsx's
 // "Bekijk afbeelding") - zonder de moderator brede leesrechten op de
-// chat-images-bucket te geven.
+// chat-images-/post-images-bucket te geven.
 //
 // chat-images is sinds 0047_private_storage.sql alleen leesbaar voor de
 // twee deelnemers van de match zelf - de moderator is daar bewust GEEN
 // uitzondering op (dat zou elke chatfoto in de app voor de moderator
-// leesbaar maken, ook zonder melding). In plaats daarvan ondertekent
-// deze functie, met de service-role, ALLEEN het ene pad dat aan de
-// opgevraagde melding hangt (reports.content_image_path, server-side
-// gevuld door 0048_reports_content_link.sql's trigger - nooit door de
-// client zelf gezet).
+// leesbaar maken, ook zonder melding). post-images (0050_post_images_storage.sql)
+// is weliswaar voor elke ingelogde gebruiker leesbaar, maar de moderator
+// heeft nog steeds geen eigen reden om een willekeurig opslagpad te
+// kunnen opvragen - deze functie ondertekent daarom, met de service-role,
+// in beide gevallen ALLEEN het ene pad dat aan de opgevraagde melding
+// hangt (reports.content_image_path, server-side gevuld door
+// 0048_reports_content_link.sql's trigger - nooit door de client zelf
+// gezet).
 //
 // Verifieert eerst (met de aanroeper's eigen JWT) dat de aanroeper
 // daadwerkelijk is_moderator() is - zelfde patroon als
@@ -103,12 +106,13 @@ if (import.meta.main) {
       if (!report) {
         return jsonResponse({ error: "Melding niet gevonden." }, 404);
       }
-      if (report.content_type !== "message" || !report.content_image_path) {
+      if ((report.content_type !== "message" && report.content_type !== "post") || !report.content_image_path) {
         return jsonResponse({ error: "Bij deze melding hoort geen afbeelding." }, 400);
       }
 
+      const bucket = report.content_type === "message" ? "chat-images" : "post-images";
       const { data: signed, error: signError } = await admin.storage
-        .from("chat-images")
+        .from(bucket)
         .createSignedUrl(report.content_image_path, SIGNED_URL_TTL_SECONDS);
       if (signError || !signed?.signedUrl) {
         console.error("moderation-evidence: kon geen ondertekende link maken:", signError);

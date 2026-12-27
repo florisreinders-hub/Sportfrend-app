@@ -15,6 +15,7 @@ import { ReportModal } from "@/components/ReportModal";
 import { colors, fonts, fontSizes, radii, spacing } from "@/constants/theme";
 import { useAuth } from "@/lib/AuthContext";
 import { useDiscoverFilters } from "@/lib/FilterContext";
+import { getSignedUrls } from "@/lib/storage";
 import {
   deletePost,
   fetchConnectionPosts,
@@ -86,7 +87,18 @@ export default function HomeScreen({ navigation, route }: Props) {
   const loadConnectionPosts = useCallback(
     async (connectionsData: Awaited<ReturnType<typeof fetchConnections>>) => {
       if (!session?.user) return;
-      setPosts(await fetchConnectionPosts(session.user.id, connectionsData));
+      const connectionPosts = await fetchConnectionPosts(session.user.id, connectionsData);
+      setPosts(connectionPosts);
+      // Eén gebatchte aanvraag voor de hele lijst, niet één per foto - zie
+      // ChatListScreen.tsx voor hetzelfde patroon. PostCard's StorageImage
+      // vindt elk pad dan al in de cache (lib/storage.ts) staan zodra de
+      // kaart zelf mount. Een post van vóór 0050_post_images_storage.sql
+      // (lokale bestands-URI, zie PostCard.tsx) wordt hier bewust niet
+      // meegestuurd - dat zou toch nooit een bestaand Storage-object zijn.
+      getSignedUrls(
+        "post-images",
+        connectionPosts.filter((p: any) => p.image_url && !p.image_url.includes("://")).map((p: any) => p.image_url)
+      ).catch(() => {});
     },
     [session?.user]
   );

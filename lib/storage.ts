@@ -2,22 +2,27 @@ import { useEffect, useRef, useState } from "react";
 import { supabase } from "./supabase";
 
 /**
- * Privacyverklaring v4: "profile-photos" en "chat-images" zijn private
- * Storage-buckets (supabase/migrations/0047_private_storage.sql) - elke
- * foto wordt getoond via een tijdelijke ondertekende link
- * (`createSignedUrl`/`createSignedUrls`), nooit via `getPublicUrl()`.
- * `profiles.photo_url`/`avatar_url` en `messages.image_url` slaan sinds
- * diezelfde migratie het kale opslagpad op (bv. "<user_id>/<bestand>"),
- * niet meer de volledige publieke URL - deze module is de enige plek die
- * weet hoe dat pad in een daadwerkelijk te tonen link wordt omgezet.
+ * Privacyverklaring v4: "profile-photos", "chat-images" en "post-images"
+ * zijn private Storage-buckets (supabase/migrations/0047_private_storage.sql,
+ * 0050_post_images_storage.sql) - elke foto wordt getoond via een
+ * tijdelijke ondertekende link (`createSignedUrl`/`createSignedUrls`),
+ * nooit via `getPublicUrl()`. `profiles.photo_url`/`avatar_url`,
+ * `messages.image_url` en `posts.image_url` slaan het kale opslagpad op
+ * (bv. "<user_id>/<bestand>"), niet een volledige URL - deze module is de
+ * enige plek die weet hoe dat pad in een daadwerkelijk te tonen link wordt
+ * omgezet.
  *
- * `posts.image_url` hoort hier NIET bij: dat veld bevat vandaag de dag een
- * lokale bestands-URI van het apparaat (NewPostScreen.tsx uploadt de
- * gekozen foto nooit daadwerkelijk naar Storage) - een al bestaande, losse
- * bug, gemeld in de PR-beschrijving maar hier bewust niet aangepakt. Stuur
- * dat veld dus nooit door `getSignedUrl`/`getSignedUrls`/`StorageImage`.
+ * `posts.image_url` kan, voor een post van vóór 0050_post_images_storage.sql,
+ * nog een lokale bestands-URI van het apparaat van de auteur bevatten
+ * (NewPostScreen.tsx uploadde de gekozen foto tot die migratie nooit
+ * daadwerkelijk naar Storage). Zo'n waarde is géén geldig opslagpad, maar
+ * ziet er voor `extractStoragePath` hieronder (die alleen `http(s)`-waarden
+ * apart behandelt) wel uit als een kaal pad - `PostCard.tsx` herkent en
+ * negeert zo'n waarde daarom zelf al vóórdat die hier (via `StorageImage`)
+ * terechtkomt, zodat deze module nooit een signed-URL-aanvraag voor een
+ * niet-bestaand object hoeft te doen.
  */
-export type StorageBucket = "profile-photos" | "chat-images";
+export type StorageBucket = "profile-photos" | "chat-images" | "post-images";
 
 /** Hoe lang een gewone, in de UI getoonde link geldig is. */
 export const DEFAULT_EXPIRES_IN_SECONDS = 60 * 60; // 1 uur

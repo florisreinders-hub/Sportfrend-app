@@ -66,6 +66,16 @@ export type DataExportResult = {
    * gebatchte aanroep opgehaald voor alle matches samen, niet per bericht.
    */
   messageImageSignedUrls: Record<string, string | null>;
+  /**
+   * Ondertekende link (7 dagen) per post-ID dat een bruikbaar opslagpad
+   * heeft (0050_post_images_storage.sql) - zie `messageImageSignedUrls`
+   * hierboven voor dezelfde reden. Een post van vóór die migratie heeft
+   * nog een lokale bestands-URI in `image_url` staan (zie `PostCard.tsx`
+   * voor hoe die herkend wordt) - zo'n post krijgt hier bewust geen
+   * aanvraag, `formatDataExportText()` toont er een duidelijke tekst voor
+   * in plaats van een kapotte link.
+   */
+  postImageSignedUrls: Record<string, string | null>;
   /** Fetched separately, same reasoning as `location` below: terms_accepted_at isn't part of PROFILE_COLUMNS (that constant is also used to read *other* users' profiles, and this is account-owner-only metadata, not something to expose there). */
   termsAcceptedAt: string | null;
   /**
@@ -145,11 +155,21 @@ export async function fetchDataExport(userId: string): Promise<DataExportResult>
   // link in de tekst zet. Alle berichtafbeeldingen van alle matches samen
   // in één gebatchte aanroep, niet één per bericht.
   const allMessages = matches.flatMap((m) => m.messages);
-  const [profilePhotoSignedUrl, messageImageSignedUrlList] = await Promise.all([
+  const [profilePhotoSignedUrl, messageImageSignedUrlList, postImageSignedUrlList] = await Promise.all([
     getSignedUrl("profile-photos", profile?.photo_url, EXPORT_LINK_EXPIRES_IN_SECONDS),
     getSignedUrls(
       "chat-images",
       allMessages.map((m) => m.image_url),
+      EXPORT_LINK_EXPIRES_IN_SECONDS
+    ),
+    // Een post van vóór 0050_post_images_storage.sql heeft nog een lokale
+    // bestands-URI in image_url staan (altijd "://", nooit een echt
+    // opslagpad, zie PostCard.tsx) - die wordt hier bewust als `null`
+    // doorgegeven, zodat getSignedUrls() er geen zinloze aanvraag voor
+    // doet.
+    getSignedUrls(
+      "post-images",
+      posts.map((p: any) => (p.image_url && !p.image_url.includes("://") ? p.image_url : null)),
       EXPORT_LINK_EXPIRES_IN_SECONDS
     ),
   ]);
@@ -157,11 +177,16 @@ export async function fetchDataExport(userId: string): Promise<DataExportResult>
   allMessages.forEach((m, i) => {
     if (m.image_url) messageImageSignedUrls[m.id] = messageImageSignedUrlList[i];
   });
+  const postImageSignedUrls: Record<string, string | null> = {};
+  posts.forEach((p: any, i: number) => {
+    if (p.image_url) postImageSignedUrls[p.id] = postImageSignedUrlList[i];
+  });
 
   return {
     profile,
     profilePhotoSignedUrl,
     messageImageSignedUrls,
+    postImageSignedUrls,
     termsAcceptedAt: (termsResult.data as { terms_accepted_at: string | null } | null)?.terms_accepted_at ?? null,
     location,
     matches,
@@ -256,14 +281,17 @@ export function formatDataExportText(data: DataExportResult, userId: string, use
     lines.push(`- [${dateFmt(post.created_at)}] ${post.body}`);
     if (post.sport) lines.push(`  Sport: ${post.sport}`);
     if (post.event_date) lines.push(`  Datum: ${post.event_date}`);
-    // post.image_url is een bekende, losse bug: NewPostScreen.tsx uploadt
-    // de gekozen foto nooit echt naar Storage, dus dit is een lokale
-    // bestands-URI van het apparaat waarmee de post gemaakt is - geen
-    // ondertekende link te genereren (geen opslagpad) en in de praktijk
-    // ook niet bruikbaar in de app zelf op een ander apparaat. Nooit
-    // onvertaald tonen (dat zou een kapotte `file://`-link in de export
-    // zetten).
-    if (post.image_url) lines.push("  Foto: toegevoegd, maar niet beschikbaar als link (bekende beperking, zie README.md)");
+    // Sinds 0050_post_images_storage.sql heeft een post een echt
+    // opslagpad en dus een ondertekende link (data.postImageSignedUrls,
+    // zie fetchDataExport()). Een post van vóór die migratie heeft nog
+    // een lokale bestands-URI van het apparaat van de auteur staan -
+    // daarvoor is bewust geen link opgehaald, en die nooit onvertaald
+    // tonen (dat zou een kapotte `file://`-link in de export zetten).
+    if (post.image_url) {
+      lines.push(
+        `  Foto: ${data.postImageSignedUrls[post.id] ?? "niet beschikbaar als link (foto geplaatst vóórdat dit mogelijk was, of de link kon niet gegenereerd worden)"} (link 7 dagen geldig vanaf het moment dat je dit overzicht opvroeg)`
+      );
+    }
     lines.push(`  Likes: ${post.post_likes?.length ?? 0}`);
   });
   lines.push("");
