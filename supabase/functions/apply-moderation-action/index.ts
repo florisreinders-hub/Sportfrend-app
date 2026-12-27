@@ -1,6 +1,6 @@
 // Supabase Edge Function: voert 'content_verwijderd' daadwerkelijk uit -
 // wist het gemelde bericht of prikbordbericht (en een eventuele
-// chatafbeelding) waar de beslissing (moderation_actions, zie
+// chat- of prikbordafbeelding) waar de beslissing (moderation_actions, zie
 // ModerationActionModal.tsx's "Beslissing vastleggen") naar verwijst.
 //
 // Alleen deze functie mag dat doen, nooit de client rechtstreeks: het
@@ -15,12 +15,18 @@
 //
 // Welk bericht/prikbordbericht het betreft staat al op de
 // moderation_actions-rij zelf (content_type/content_id - een kopie van de
-// melding op het moment van vastleggen, zie 0048/0049). Alleen
-// content_type = 'message' kan ook een afbeelding hebben
-// (content_type = 'post' krijgt nooit een content_image_path - zie
-// 0048_reports_content_link.sql's module-doc: posts.image_url is een
-// lokale bestands-URI, nooit een echt Storage-pad, dus er valt daar ook
-// niets te verwijderen).
+// melding op het moment van vastleggen, zie 0048/0049). Sinds
+// 0050_post_images_storage.sql kan een prikbordbericht ook een echte
+// "post-images"-afbeelding hebben (image_url, net als message.image_url
+// voor "chat-images") - leest die rechtstreeks van de posts-rij zelf, niet
+// van reports.content_image_path (dat hoort bij de melding, niet bij deze
+// uitvoering, en een post kan zonder voorafgaande melding via
+// ModerationScreen.tsx niet verwijderd worden, maar de koppeling loopt
+// hier toch via moderation_actions.content_id). Een post van vóór die
+// migratie heeft nog een lokale bestands-URI in image_url staan (herkenbaar
+// aan "://", wat een echt opslagpad nooit bevat) - die wordt hier bewust
+// NIET aan storage.remove() aangeboden, er valt daar toch niets te
+// verwijderen.
 //
 // Idempotent: als het bericht/prikbordbericht al niet meer bestaat (een
 // eerdere, deels geslaagde poging, of de gebruiker verwijderde het zelf
@@ -145,11 +151,30 @@ if (import.meta.main) {
           }
         }
       } else {
-        // 'post': nooit een content_image_path (zie module-doc) - alleen de rij zelf wissen (post_likes cascadet mee).
-        const { error: deleteError } = await admin.from("posts").delete().eq("id", action.content_id);
-        if (deleteError) {
-          console.error("apply-moderation-action: kon prikbordbericht niet verwijderen:", deleteError);
-          return jsonResponse({ error: "Kon het gemelde prikbordbericht niet verwijderen." }, 500);
+        const { data: post, error: postError } = await admin
+          .from("posts")
+          .select("id, image_url")
+          .eq("id", action.content_id)
+          .maybeSingle();
+        if (postError) {
+          console.error("apply-moderation-action: kon prikbordbericht niet lezen:", postError);
+          return jsonResponse({ error: "Kon het gemelde prikbordbericht niet lezen." }, 500);
+        }
+        // Al verwijderd (eerdere poging, of de gebruiker zelf) - idempotent succes, zie module-doc.
+        if (post) {
+          // Zie module-doc: alleen een echt Storage-pad (geen "://") verwijderen.
+          if (post.image_url && !post.image_url.includes("://")) {
+            const { error: removeError } = await admin.storage.from("post-images").remove([post.image_url]);
+            if (removeError) {
+              console.error("apply-moderation-action: kon afbeelding van prikbordbericht niet verwijderen:", removeError);
+              return jsonResponse({ error: "Kon de bijbehorende afbeelding niet verwijderen." }, 500);
+            }
+          }
+          const { error: deleteError } = await admin.from("posts").delete().eq("id", action.content_id);
+          if (deleteError) {
+            console.error("apply-moderation-action: kon prikbordbericht niet verwijderen:", deleteError);
+            return jsonResponse({ error: "Kon het gemelde prikbordbericht niet verwijderen." }, 500);
+          }
         }
       }
 

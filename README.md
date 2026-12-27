@@ -1258,9 +1258,13 @@ een daadwerkelijk te tonen link wordt:
   gezocht naar `/storage/v1/object/public/<bucket>/` en alles daarna (tot
   een eventuele `?`) als pad genomen - dat is exact de oude, volledige
   publieke URL-vorm van vóór 0047. Matcht geen van beide (een externe
-  placeholder-URL, of - voor `posts.image_url`, dat hier bewust nooit
-  doorheen gaat, zie hieronder - een lokale bestands-URI), dan is de
-  waarde niet herleidbaar en komt er een placeholder in beeld.
+  placeholder-URL), dan is de waarde niet herleidbaar en komt er een
+  placeholder in beeld. **Uitzondering (sinds `0050_post_images_storage.sql`,
+  zie hieronder):** een post van vóór die migratie heeft nog een lokale
+  bestands-URI in `posts.image_url` staan - die begint niet met `http`,
+  zou hier dus ten onrechte als "al een kaal pad" worden behandeld, en
+  wordt daarom al vóórdat `extractStoragePath`/`StorageImage` er aan te
+  pas komen door `PostCard.tsx` zelf herkend en overgeslagen (zie daar).
 
 **2. `<StorageImage>`** (`components/StorageImage.tsx`) - de kant-en-klare
 `<Image>`-variant rond `useSignedUrl()`: `bucket`, `path` (de rauwe
@@ -1268,10 +1272,13 @@ database-waarde, nullable) en een verplichte `placeholderUri` (meestal
 `avatarPlaceholder(...)`/`sportPhotoPlaceholder(...)`). Toont de
 placeholder zolang de link nog laadt, mislukt, of er simpelweg geen foto
 is - nooit een lege/kapotte afbeelding. Gebruikt op elke plek die een
-profielfoto/avatar (`profile-photos`) of chatafbeelding (`chat-images`)
+profielfoto/avatar (`profile-photos`), chatafbeelding (`chat-images`) of
+prikbordafbeelding (`post-images`, sinds `0050_post_images_storage.sql`)
 toont: `EditProfileScreen`, `ProfileScreen`, `SporterProfileScreen`,
-`SwipeCard`, `PostCard` (alleen de auteursavatar, zie hieronder),
-`ChatListScreen`, `NotificationsScreen`, `MatchScreen`, `ChatDetailScreen`
+`SwipeCard`, `PostCard` (zowel de auteursavatar als de eigen foto van de
+post, met een eigen `hasUsableImage`-guard voor een post van vóór
+`0050_post_images_storage.sql`, zie daar), `ChatListScreen`,
+`NotificationsScreen`, `MatchScreen`, `ChatDetailScreen`
 (header-avatar én elke verstuurde/ontvangen foto in een berichtbubbel) en
 `MyTrainingsScreen`.
 
@@ -1295,21 +1302,20 @@ profielfoto's (zie "Opschonen van bestanden" hierboven) is ongewijzigd -
 die werkt toch al op bestandsnamen binnen een map, niet op volledige
 URL's.
 
-**Bijgevonden, apart gemeld (niet hier aangepakt)**: `posts.image_url`
-bevat in de praktijk een **lokale bestands-URI** van het apparaat waarmee
-de post gemaakt is - `NewPostScreen.tsx`'s `pickImage()` geeft gewoon
-`result.assets[0].uri` (een `file://...`-pad) door aan `createPost()`,
-die dat rechtstreeks in `image_url` opslaat. Er is geen "posts"-bucket en
-er wordt nooit daadwerkelijk geüpload. Dat veld is dus al voor deze PR
-alleen op het makende apparaat zichtbaar, voor niemand anders - een
-al bestaande, losse bug, hier bewust niet opgelost (zie de opdracht).
-`PostCard.tsx`/`SporterProfileScreen.tsx` tonen `post.image_url` daarom
-nog steeds met een kale `<Image>`, bewust NIET via `StorageImage` (dat
-zou proberen er een signed URL voor op te halen bij een bucket die niet
-bestaat, en de huidige - weliswaar beperkte - werking op het eigen
-apparaat alsnog breken). `lib/dataExport.ts` toont voor een post met een
-foto een duidelijke tekst in plaats van de kapotte `file://`-link (zie
-"Mijn gegevens opvragen" hieronder).
+**Bijgevonden, apart gemeld - inmiddels verholpen door `0050_post_images_storage.sql`:**
+`posts.image_url` bevatte tot die migratie altijd een **lokale
+bestands-URI** van het apparaat waarmee de post gemaakt is -
+`NewPostScreen.tsx`'s `pickImage()` gaf gewoon `result.assets[0].uri`
+(een `file://...`-pad) door aan `createPost()`, die dat rechtstreeks in
+`image_url` opsloeg. Er bestond geen "posts"-bucket en er werd nooit
+daadwerkelijk geüpload. Dat veld was dus tot die fix alleen op het
+makende apparaat zichtbaar, voor niemand anders. Zie
+"Prikbordafbeeldingen daadwerkelijk uploaden" verderop in dit document
+voor de volledige fix (nieuwe `post-images`-bucket, `uploadPostImage()`,
+`PostCard.tsx` via `StorageImage`). `lib/dataExport.ts` toont voor een
+post van vóór die fix nog steeds een duidelijke tekst in plaats van de
+kapotte `file://`-link (zie "Mijn gegevens opvragen" hieronder) - voor
+een post erna krijgt die net als elke andere foto een ondertekende link.
 
 **4. "Mijn gegevens opvragen" (`lib/dataExport.ts`)**: de profielfoto en
 elke berichtafbeelding krijgen een ondertekende link met **7 dagen**
@@ -2981,16 +2987,20 @@ reports`, nog vóórdat de trigger ook maar draait; en zelfs als de kolommen
 wél schrijfbaar waren, overschrijft de trigger ze hoe dan ook
 onvoorwaardelijk.
 
-**Bewuste afwijking van de letterlijke opdracht**: `posts.image_url`
-wordt bij een prikbordbericht-melding **niet** gekopieerd naar
-`content_image_path`, ook al is dat voor een bericht wel het geval.
-`posts.image_url` is namelijk, zoals al eerder in deze README/
+**Bewuste afwijking van de letterlijke opdracht, inmiddels ingehaald door
+`0050_post_images_storage.sql`**: op dit moment (0048) werd
+`posts.image_url` bij een prikbordbericht-melding **niet** gekopieerd
+naar `content_image_path`, ook al was dat voor een bericht wel het
+geval. `posts.image_url` was namelijk, zoals al eerder in deze README/
 `DATA_INVENTORY.md` gedocumenteerd, een lokaal bestands-pad op het
-toestel van de auteur (`NewPostScreen.tsx` uploadt de gekozen foto nooit
+toestel van de auteur (`NewPostScreen.tsx` uploadde de gekozen foto nooit
 echt naar een Storage-bucket) - geen echt Storage-pad. Het alsnog
-kopiëren zou de moderator een `content_image_path` geven die nooit
-ondertekend kan worden, dus is bewust weggelaten in plaats van een
-onbruikbare waarde op te slaan.
+kopiëren zou de moderator een `content_image_path` gegeven hebben die
+nooit ondertekend kan worden, dus was dat bewust weggelaten in plaats van
+een onbruikbare waarde op te slaan. Sinds `0050_post_images_storage.sql`
+(zie "Prikbordafbeeldingen daadwerkelijk uploaden" verderop) heeft een
+post wél een echt Storage-pad, en kopieert `fill_report_content_snapshot()`
+dat - gefilterd op "://" - net als bij een bericht.
 
 **Bewaartermijn**: geen aparte opschoning nodig - de nieuwe kolommen
 staan op dezelfde rijen als de bestaande `reports`/`moderation_actions`
@@ -3157,6 +3167,99 @@ Lokaal (los Postgres-schema met `profiles`/`matches`/`messages`/`posts`/`swipes`
 `npx tsc --noEmit` blijft schoon. De nieuwe Edge Function (`apply-moderation-action`) en een live tik-test op een device (inclusief het schorsingsscherm) konden niet getest worden in deze sandbox (geen netwerktoegang tot Supabase) - zie het testplan in de bijbehorende PR-beschrijving voor een handmatige iPhone-test met twee accounts.
 
 **Let op bij het draaien van deze migratie**: `0049_moderation_enforcement.sql` wordt **niet** automatisch uitgevoerd door de PR - draai hem handmatig in de Supabase SQL Editor na het mergen, net als elke eerdere migratie in dit overzicht.
+
+## Prikbordafbeeldingen daadwerkelijk uploaden (`0050_post_images_storage.sql`)
+
+Fixt een eerder bijgevonden, apart gemelde bug (zie "Private
+Storage-buckets" en "Meldingen gekoppeld aan specifieke inhoud"
+hierboven): `NewPostScreen.tsx` uploadde de gekozen foto bij een
+prikbordbericht nooit daadwerkelijk naar Storage - `posts.image_url`
+bevatte de lokale bestands-URI van het apparaat van de auteur
+(`result.assets[0].uri`, een `file://...`-pad), rechtstreeks
+doorgegeven aan `createPost()`. Dat werkte dus alleen op het eigen
+apparaat/sessie van de auteur; voor elke andere gebruiker (en zelfs een
+andere sessie op hetzelfde toestel) was de foto nooit zichtbaar.
+
+**Migratie `0050_post_images_storage.sql`** (zelf uit te voeren, zie
+hieronder - **niet** meegedraaid vanuit deze PR):
+
+- Nieuwe Storage-bucket `post-images`, `public = false` - zelfde aanpak
+  als `0047_private_storage.sql`: geen publieke URL, elke foto via een
+  tijdelijke ondertekende link. Padconventie `{author_id}/{timestamp}.{ext}`,
+  net als `profile-photos` (één map per gebruiker, niet per post).
+- SELECT-policy voor elke ingelogde gebruiker (`authenticated`) - zelfde
+  redenering als `profile-photos`: de echte toegangsgrens is de
+  `posts`-RLS-policy zelf (`0022_posts_premium_only.sql`), die al bepaalt
+  wie een post-rij (en dus het pad erin) te zien krijgt. INSERT/UPDATE/
+  DELETE uitsluitend in de eigen map (`auth.uid()`).
+- `fill_report_content_snapshot()` (`0048_reports_content_link.sql`)
+  vult `content_image_path` voortaan ook voor een gerapporteerd
+  prikbordbericht (kopie van `posts.image_url`) - behalve als die post
+  van vóór deze migratie dateert (dan staat er nog een lokale
+  bestands-URI, herkenbaar aan "://", die bewust niet gekopieerd wordt).
+
+**App-code** (wél in deze PR):
+
+- **`lib/api.ts`**: nieuwe `uploadPostImage(authorId, localUri)` (zelfde
+  patroon als `uploadChatImage()`). `deletePost()` ruimt best-effort ook
+  het bijbehorende Storage-object op (`.delete().select("image_url")`,
+  dan `storage.remove()` - een mislukte opruiming blokkeert nooit de
+  verwijdering van de post zelf en toont geen foutmelding).
+- **`NewPostScreen.tsx`**: `onPost()` uploadt eerst (als er een foto
+  gekozen is) naar `post-images` en geeft pas het resulterende pad door
+  aan `createPost()`, in plaats van de lokale URI rechtstreeks.
+- **`PostCard.tsx`**: toont de foto voortaan via `StorageImage` (bucket
+  `post-images`), net als elke andere foto in de app. Een post van vóór
+  deze fix heeft nog de oude lokale URI in `image_url` staan (bevat
+  altijd "://", wat een echt opslagpad nooit doet) - `hasUsableImage`
+  herkent dat en laat de afbeelding dan bewust helemaal weg, in plaats
+  van een kapotte link te tonen of een placeholder waar ooit een eigen
+  foto stond.
+- **`PostsFeedScreen.tsx`/`HomeScreen.tsx`**: één gebatchte
+  `getSignedUrls("post-images", ...)`-aanvraag voor de hele geladen
+  lijst (zelfde patroon als `ChatListScreen.tsx`), een lokale-URI-waarde
+  wordt daarbij overgeslagen.
+- **`lib/dataExport.ts`** ("Mijn gegevens opvragen"): een post met een
+  echt opslagpad krijgt nu ook een ondertekende link (7 dagen, zelfde
+  patroon als `messageImageSignedUrls`); een post van vóór deze fix
+  toont nog steeds een duidelijke tekst in plaats van een kapotte link.
+- **`apply-moderation-action`/`moderation-evidence`** (Edge Functions):
+  ondersteunen nu ook `content_type = 'post'` met een echte afbeelding -
+  verwijderen resp. een ondertekende link genereren uit `post-images` in
+  plaats van alleen `chat-images`, met dezelfde "alleen een echt pad,
+  geen lokale URI"-filtering.
+- **`delete-account`**: ruimt bij accountverwijdering ook de volledige
+  `post-images`-map van die gebruiker op, zelfde patroon als
+  `profile-photos`.
+
+**Handmatige stappen die jij zelf moet zetten** (in deze volgorde,
+zelfde volgorde als `0047_private_storage.sql` destijds):
+
+1. Merge en test deze PR eerst (nieuwe posts werken dan al meteen goed;
+   een post van vóór de fix blijft gewoon zonder foto getoond, geen
+   kapotte afbeelding).
+2. Plak daarna `supabase/migrations/0050_post_images_storage.sql` in de
+   Supabase **SQL Editor**. De migratie bevat zijn eigen
+   verificatiequeries en een zelfcontrole.
+
+**Getest**: lokaal tegen een losse Postgres 16-database (stub-schema met
+`storage.buckets`/`storage.objects`/een eigen `storage.foldername()`,
+`reports`/`posts`/`matches`/`messages`, dezelfde opzet als eerdere
+migraties). Bevestigd: de `post-images`-bucket staat op `public = false`
+met de juiste policies; alleen de eigen map is beschrijfbaar (een
+andere gebruikers map proberen te beschrijven wordt geweigerd); elke
+ingelogde gebruiker kan lezen, `anon` niets; de migratie is twee keer
+achter elkaar gedraaid zonder fouten (idempotentie). Voor
+`fill_report_content_snapshot()`: een melding over een post met een
+echt opslagpad krijgt dat pad in `content_image_path`, een melding over
+een post met een lokale bestands-URI (van vóór deze fix) krijgt
+`content_image_path = null`. `npx tsc --noEmit` blijft schoon. Geen
+JS-testrunner in dit project en geen Edge Function-logica gewijzigd die
+een nieuwe Deno-test zou rechtvaardigen (dezelfde structuur als de al
+bestaande `chat-images`-afhandeling, alleen met een andere bucketnaam).
+Een live upload-/weergavetest op een device kon niet gedaan worden in
+deze sandbox (geen netwerktoegang tot Supabase) - zie het testplan in de
+bijbehorende PR-beschrijving.
 
 ## Scripts
 

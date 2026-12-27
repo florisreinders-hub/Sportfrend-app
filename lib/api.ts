@@ -469,6 +469,38 @@ export async function uploadChatImage(matchId: string, senderId: string, localUr
   return path;
 }
 
+/**
+ * Uploads a picked image to the "post-images" bucket under
+ * "<authorId>/<timestamp>.<ext>" (0050_post_images_storage.sql - the
+ * author_id-keyed folder is what the storage RLS policies check: only
+ * the uploader themselves may write there, same convention as
+ * "profile-photos") and returns the storage PATH (not a public URL - the
+ * bucket is private, see lib/storage.ts). Caller (NewPostScreen.tsx) is
+ * responsible for then passing that path into createPost() as
+ * `imageUrl`.
+ *
+ * Fixes a previously existing bug: this upload step never used to
+ * happen at all - posts.image_url held the device's local file:// URI,
+ * which only ever worked on the posting author's own device/session
+ * (see PostCard.tsx for how a pre-fix post with such a value is still
+ * handled safely, instead of showing a broken image to everyone else).
+ */
+export async function uploadPostImage(authorId: string, localUri: string): Promise<string> {
+  const response = await fetch(localUri);
+  const arrayBuffer = await response.arrayBuffer();
+  const extMatch = localUri.match(/\.(\w+)$/);
+  const ext = (extMatch?.[1] ?? "jpg").toLowerCase();
+  const contentType = ext === "png" ? "image/png" : "image/jpeg";
+  const path = `${authorId}/${Date.now()}.${ext}`;
+
+  const { error: uploadError } = await supabase.storage
+    .from("post-images")
+    .upload(path, arrayBuffer, { contentType, upsert: true });
+  if (uploadError) throw uploadError;
+
+  return path;
+}
+
 // ───────────────────────────────────────────────────────────────────────
 // "Trainings & Buddy Planner" (Premium-only) - a training proposal shows
 // up as a special card inline in the chat, not as a plain message row
@@ -895,10 +927,27 @@ export async function createPost(authorId: string, body: string, fields: NewPost
  * to auth.uid() = author_id at the RLS level - PostCard only shows the
  * delete option to a post's own author to begin with, this is the
  * server-side backstop.
+ *
+ * `.select("image_url")` on the delete (not a bare delete): storage.objects
+ * isn't reached by any "on delete cascade" from posts, so a post's
+ * uploaded photo (0050_post_images_storage.sql) would otherwise be left
+ * behind as an orphaned object - best-effort cleanup, same reasoning as
+ * EditProfileScreen.tsx's stale-profile-photo cleanup: the post row is
+ * already gone either way, so a failed storage removal here is only
+ * logged, never shown to the user. A pre-fix post's local file:// URI
+ * (see PostCard.tsx) is harmless to pass to `.remove()` here too - it
+ * just won't match any real object in the bucket, so this is a no-op for
+ * those.
  */
-export async function deletePost(postId: string) {
-  const { error } = await supabase.from("posts").delete().eq("id", postId);
+export async function deletePost(postId: string): Promise<void> {
+  const { data, error } = await supabase.from("posts").delete().eq("id", postId).select("image_url").maybeSingle();
   if (error) throw error;
+  if (data?.image_url) {
+    const { error: removeError } = await supabase.storage.from("post-images").remove([data.image_url]);
+    if (removeError) {
+      console.warn("[deletePost] Kon afbeelding niet opruimen:", removeError.message);
+    }
+  }
 }
 
 const MONTHS_NL = ["jan", "feb", "mrt", "apr", "mei", "jun", "jul", "aug", "sep", "okt", "nov", "dec"];

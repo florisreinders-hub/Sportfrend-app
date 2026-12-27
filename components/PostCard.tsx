@@ -1,9 +1,9 @@
 import React from "react";
-import { Alert, Image, Pressable, StyleSheet, Text, View } from "react-native";
+import { Alert, Pressable, StyleSheet, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { colors, fonts, fontSizes, radii, spacing } from "@/constants/theme";
 import { formatEventDateTime } from "@/lib/api";
-import { avatarPlaceholder } from "@/constants/placeholders";
+import { avatarPlaceholder, sportPhotoPlaceholder } from "@/constants/placeholders";
 import { StorageImage } from "@/components/StorageImage";
 
 type Props = {
@@ -22,6 +22,14 @@ export function PostCard({ post, currentUserId, onToggleLike, onDelete, onReport
   const likeCount = post.post_likes?.length ?? 0;
   const when = formatEventDateTime(post.event_date);
   const isOwnPost = Boolean(currentUserId) && post.author_id === currentUserId;
+  // Een post van vóór 0050_post_images_storage.sql heeft nog een lokale
+  // bestands-URI van het apparaat van de auteur in image_url staan (zie
+  // lib/storage.ts's module-doc) - nooit een geldig Storage-pad, dat
+  // bevat nooit "://". Zo'n waarde zou via StorageImage toch nooit
+  // oplossen (createSignedUrl vindt het object niet), maar laat hem dan
+  // liever helemaal weg dan een placeholder te tonen waar ooit een eigen
+  // foto stond.
+  const hasUsableImage = Boolean(post.image_url) && !post.image_url.includes("://");
 
   const onPressDelete = () => {
     Alert.alert("Bericht verwijderen", "Weet je zeker dat je dit bericht wilt verwijderen? Dit kan niet ongedaan gemaakt worden.", [
@@ -52,11 +60,14 @@ export function PostCard({ post, currentUserId, onToggleLike, onDelete, onReport
         ) : null}
       </View>
       <Text style={styles.postBody}>{post.body}</Text>
-      {/* post.image_url is een lokale bestands-URI, geen Storage-pad
-          (NewPostScreen.tsx uploadt nooit echt - al bestaande, los
-          gemelde bug, zie PR-beschrijving) - bewust NIET via
-          StorageImage, dat zou hem alsnog (anders) stuk maken. */}
-      {post.image_url ? <Image source={{ uri: post.image_url }} style={styles.postImage} /> : null}
+      {hasUsableImage ? (
+        <StorageImage
+          bucket="post-images"
+          path={post.image_url}
+          placeholderUri={sportPhotoPlaceholder(post.id)}
+          style={styles.postImage}
+        />
+      ) : null}
       {post.sport || when ? (
         <View style={styles.meta}>
           {post.sport ? (

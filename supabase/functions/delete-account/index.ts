@@ -91,6 +91,14 @@ Deno.serve(async (req) => {
       await admin.storage.from("profile-photos").remove(files.map((file) => `${targetUserId}/${file.name}`));
     }
 
+    // Same orphaning problem for post-images (0050_post_images_storage.sql),
+    // keyed by author_id just like profile-photos - a single "<user_id>/"
+    // folder to list and wipe.
+    const { data: postFiles } = await admin.storage.from("post-images").list(targetUserId);
+    if (postFiles && postFiles.length > 0) {
+      await admin.storage.from("post-images").remove(postFiles.map((file) => `${targetUserId}/${file.name}`));
+    }
+
     // Same orphaning problem for chat images (0018_chat_images.sql), except
     // that bucket is keyed by match_id, not by this user's own id (both
     // participants need to reach a shared image), so there's no single
