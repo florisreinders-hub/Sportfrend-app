@@ -59,12 +59,12 @@ export async function resendConfirmationEmail(email: string) {
  * de race met een timeout in plaats van een kale await.
  *
  * lib/AuthContext.tsx's onAuthStateChange-afhandeling roept
- * clearPushToken() voor de volledigheid nog steeds zelf aan zodra de
- * sessie wegvalt (bv. een sessie die buiten deze functie om verloopt/
- * ongeldig wordt) - dat blijft puur een vangnet. In het normale pad
- * hierboven is de token dan al gewist, dus die latere aanroep is een
- * no-op (en faalt, net als voorheen, stil als de rij al niets te wissen
- * heeft).
+ * clearPushToken() bewust niet meer aan (niet in de signed-out-tak, niet
+ * bij een directe sessie-overname door een andere gebruiker) - op beide
+ * plekken is de sessie op dat moment al gewisseld/weg, dus auth.uid()
+ * klopt daar nooit meer met de gebruiker die net is uitgelogd. Deze
+ * functie, vóór supabase.auth.signOut(), is de enige plek waar het nog
+ * kan lukken.
  */
 export async function signOut() {
   const { data } = await supabase.auth.getSession();
