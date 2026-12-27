@@ -3,7 +3,7 @@ import { AppState } from "react-native";
 import type { Session } from "@supabase/supabase-js";
 import type { CustomerInfo } from "react-native-purchases";
 import { isSupabaseConfigured, supabase } from "./supabase";
-import { clearPushToken, registerForPushNotificationsAsync } from "./notifications";
+import { registerForPushNotificationsAsync } from "./notifications";
 import { addCustomerInfoListener, fetchCustomerInfo, getPlanFromCustomerInfo, identifyPurchaser, resetPurchaserIdentity } from "./purchases";
 import { hasSeenOnboarding } from "./onboarding";
 import { fetchMyModerationStatus, MyModerationStatus } from "./api";
@@ -160,12 +160,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const userId = newSession?.user?.id ?? null;
 
       if (!userId) {
-        // Capture who just signed out before clearing the ref: this
-        // device's push token must be removed from *their* profile, not
-        // left pointing here - otherwise a push meant for them (a new
-        // match/message) would still arrive on whatever device/account
-        // signs in here next. See clearPushToken()'s own comment.
-        const signedOutUserId = checkedUserIdRef.current;
+        // Het push-token van dit toestel is bij het uitloggen zelf al
+        // gewist (lib/auth.ts's signOut(), vóór supabase.auth.signOut())
+        // - hier, in deze signed-out-tak, is auth.uid() al null, dus een
+        // clearPushToken()-aanroep zou hier toch nooit kunnen lukken (de
+        // RLS-policy op profiles vereist auth.uid() = id).
         checkedUserIdRef.current = null;
         sessionUserIdRef.current = null;
         setHasLocation(false);
@@ -173,9 +172,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setCustomerInfo(null);
         setModerationStatus(null);
         resetPurchaserIdentity();
-        if (signedOutUserId) {
-          clearPushToken(signedOutUserId);
-        }
         return;
       }
 
@@ -187,13 +183,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // A *different* user's session replacing the previous one directly
       // (no intervening signed-out state) isn't a path this app's own UI
       // takes - signing out always fires its own null-session event
-      // first - but guard it anyway: the previous user's token must not
-      // be left behind here either.
-      const previousUserId = checkedUserIdRef.current;
-      if (previousUserId) {
-        clearPushToken(previousUserId);
-      }
-
+      // first. Al kwam dit toch voor: `newSession` is op dit punt al die
+      // van de nieuwe gebruiker, dus auth.uid() = userId (niet meer de
+      // vorige) - een clearPushToken() voor de vorige gebruiker zou hier
+      // precies dezelfde 42501 geven als in de signed-out-tak hierboven.
+      // Dat moet (net als bij gewoon uitloggen) al vóór de sessiewissel
+      // gebeuren, niet hier.
       checkedUserIdRef.current = userId;
       sessionUserIdRef.current = userId;
       setCheckingLocation(true);

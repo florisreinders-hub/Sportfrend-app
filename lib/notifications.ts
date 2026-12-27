@@ -141,12 +141,18 @@ export async function registerForPushNotificationsAsync(userId: string): Promise
  * the same outcome.
  */
 export async function clearPushToken(userId: string): Promise<void> {
+  // Geen getDataErrorMessage() hier (lib/api.ts): die logt een mislukking
+  // zelf altijd met console.error ("[Supabase data error]") - precies de
+  // rode foutmelding die dit stille vangnet niet mag geven. Alleen
+  // code/message loggen (nooit het hele foutobject), net als
+  // getDataErrorMessage() zelf doet.
   try {
     const { error } = await supabase.from("profiles").update({ expo_push_token: null }).eq("id", userId);
     if (error) {
-      console.warn("[Notifications] Kon push-token niet wissen:", getDataErrorMessage(error));
+      console.warn("[Notifications] Kon push-token niet wissen:", { code: error.code, message: error.message });
     }
   } catch (error) {
-    console.warn("[Notifications] Wissen van push-token mislukt:", getDataErrorMessage(error));
+    const { code, message } = (error ?? {}) as { code?: string; message?: string };
+    console.warn("[Notifications] Wissen van push-token mislukt:", { code, message });
   }
 }
